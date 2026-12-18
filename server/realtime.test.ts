@@ -5,6 +5,7 @@ import type { Duplex } from "node:stream";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { upgradeWebSocket } from "@vercel/functions";
+import { userId } from "../lib/domain/ids.ts";
 import type { ServerMessage } from "../lib/domain/protocol.ts";
 import type { Snapshot } from "../lib/domain/types.ts";
 import { attachRealtime } from "./realtime.ts";
@@ -46,12 +47,12 @@ test("two laptops see the same task and the same answer", async () => {
   const sara = await openSocket(port, "/realtime");
 
   try {
-    const lenaJoined = waitFor(lena, (snapshot) => snapshot.presence.some((person) => person.personId === "lena" && person.online));
-    lena.send(JSON.stringify({ type: "join", personId: "lena" }));
+    const lenaJoined = waitFor(lena, (snapshot) => snapshot.presence.some((person) => person.personId === userId.lena && person.online));
+    lena.send(JSON.stringify({ type: "join", personId: userId.lena }));
     await lenaJoined;
 
-    const saraJoined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
-    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    const saraJoined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === userId.sara && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: userId.sara }));
     await saraJoined;
 
     const title = "Check the bounce address";
@@ -82,8 +83,8 @@ test("Next closing a matched upgrade does not drop the room", async () => {
   const sara = await openSocket(port, "/api/realtime");
 
   try {
-    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
-    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === userId.sara && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: userId.sara }));
     await joined;
     assert.equal(sara.readyState, WebSocket.OPEN);
   } finally {
@@ -110,11 +111,11 @@ test("the Vercel upgrade hands the same room protocol to the browser", async () 
   const sara = await openSocket(port, "/api/realtime");
 
   try {
-    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
-    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === userId.sara && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: userId.sara }));
     const after = await joined;
     assert.equal(after.agents.length, 0);
-    assert.equal(after.presence.some((person) => person.personId === "sara" && person.online), true);
+    assert.equal(after.presence.some((person) => person.personId === userId.sara && person.online), true);
   } finally {
     sara.close();
     if (previous === undefined) delete (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT];

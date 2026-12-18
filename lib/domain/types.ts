@@ -51,6 +51,7 @@ export type Membership = {
 };
 
 export type Person = {
+  /** User UUID. This is what gets assigned to a task. */
   id: string;
   name: string;
   role: PersonRole;
@@ -68,9 +69,12 @@ export type Agent = {
 };
 
 export type Task = {
+  /** Task UUID. */
   id: string;
   title: string;
+  /** First assigned user UUID. */
   assigneeId: string | null;
+  /** User UUIDs assigned to this task. */
   assigneeIds: string[];
   agentId: string | null;
   status: TaskStatus;

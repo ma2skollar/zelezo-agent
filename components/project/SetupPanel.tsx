@@ -196,7 +196,7 @@ Authorization: Bearer <token with mcp scope>`}</pre>
         <pre className="mt-3 overflow-x-auto whitespace-pre-wrap rounded-2xl bg-paper p-3 font-mono text-xs">{`curl -X POST ${origin}/api/ingest/turns \\
   -H "authorization: Bearer $ZELEZO_TOKEN" \\
   -H "content-type: application/json" \\
-  -d '{"taskId":"sort-mail","provider":"anthropic","model":"claude","turns":[{"role":"user","content":"prompt"},{"role":"assistant","content":"output"}]}'`}</pre>
+  -d '{"taskId":"<task uuid>","provider":"anthropic","model":"claude","turns":[{"role":"user","content":"prompt"},{"role":"assistant","content":"output"}]}'`}</pre>
       </div>
     </section>
   );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { taskId, userId } from "../lib/domain/ids.ts";
 import { handleApi } from "./api.ts";
 import { bootRoom } from "./boot.ts";
 import { createMemoryStore } from "./store.ts";
@@ -10,8 +11,8 @@ test("MCP can post an update and wait for an answer", async () => {
   const store = createMemoryStore();
   const secret = "test-secret-key-32bytes-minimum";
   const room = await bootRoom({}, { store, secret, autostart: false });
-  room.handle("lena-laptop", { type: "join", personId: "lena" });
-  const issued = room.mintToken("tom", "CLI", ["mcp", "proxy", "ingest", "read"]);
+  room.handle("lena-laptop", { type: "join", personId: userId.lena });
+  const issued = room.mintToken(userId.tom, "CLI", ["mcp", "proxy", "ingest", "read"]);
   const server = createServer((req, res) => {
     void handleApi(req, res, room);
   });
@@ -37,7 +38,7 @@ test("MCP can post an update and wait for an answer", async () => {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "post_update", arguments: { taskId: "sort-mail", body: "Twelve threads are rent questions." } },
+      params: { name: "post_update", arguments: { taskId: taskId.sortMail, body: "Twelve threads are rent questions." } },
     });
     assert.match(updated.result?.content?.[0]?.text ?? "", /"ok":true/);
     assert.match(room.snapshot().events.at(-1)?.body ?? "", /rent questions/);
@@ -49,7 +50,7 @@ test("MCP can post an update and wait for an answer", async () => {
       params: {
         name: "ask_team",
         arguments: {
-          taskId: "sort-mail",
+          taskId: taskId.sortMail,
           body: "File rent questions under the house account?",
           choices: ["Yes", "No"],
           waitMs: 2000,
@@ -62,7 +63,7 @@ test("MCP can post an update and wait for an answer", async () => {
       question = room.snapshot().questions.find((item) => item.body.includes("house account"));
     }
     assert.ok(question);
-    room.handle("tom-laptop", { type: "join", personId: "tom" });
+    room.handle("tom-laptop", { type: "join", personId: userId.tom });
     room.handle("tom-laptop", { type: "answer", questionId: question.id, text: "Yes" });
     const answered = await pending;
     assert.match(answered.result?.content?.[0]?.text ?? "", /Yes/);

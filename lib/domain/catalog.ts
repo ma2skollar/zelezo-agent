@@ -1,3 +1,4 @@
+import { userId } from "./ids.ts";
 import type { Agent, Person, Project } from "./types.ts";
 
 export const projectShell: Project = {
@@ -19,9 +20,9 @@ function seat(id: string, name: string, role: Person["role"]): Person {
 }
 
 export const people: Person[] = [
-  seat("lena", "Lena", "pm"),
-  seat("tom", "Tom", "developer"),
-  seat("sara", "Sara", "developer"),
+  seat(userId.lena, "Lena", "pm"),
+  seat(userId.tom, "Tom", "developer"),
+  seat(userId.sara, "Sara", "developer"),
 ];
 
 /** Demo catalog agents removed — live agents come only from Cursor (`bc-…`). */

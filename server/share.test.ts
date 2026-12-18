@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { userId } from "../lib/domain/ids.ts";
 import { createRoom } from "./room.ts";
 import { attachBoardShare, memoryShare, shareConfig } from "./share.ts";
 
@@ -29,7 +30,7 @@ test("a task written on one room appears on the other", async () => {
   try {
     await left.ready();
     await right.ready();
-    assert.equal(lena.handle("socket-lena", { type: "join", personId: "lena" }).ok, true);
+    assert.equal(lena.handle("socket-lena", { type: "join", personId: userId.lena }).ok, true);
     assert.equal(lena.handle("socket-lena", { type: "create_task", title: "Check the bounce address" }).ok, true);
     await left.flushed();
     await right.pull();

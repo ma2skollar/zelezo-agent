@@ -2,16 +2,20 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { personName, agentName } from "@/lib/domain/lookup";
-import type { Question, RoomState } from "@/lib/domain/types";
+import { personName, liveAgentName } from "@/lib/domain/lookup";
+import type { Question, Snapshot } from "@/lib/domain/types";
 
 export function QuestionList({
   room,
+  seat,
   canAct,
+  canAnswer,
   onAnswer,
 }: {
-  room: RoomState;
+  room: Snapshot;
+  seat: string | null;
   canAct: boolean;
+  canAnswer: (questionPersonId: string) => boolean;
   onAnswer: (questionId: string, text: string) => void;
 }) {
   const questions = [...room.questions].sort((a, b) => Number(a.answer !== null) - Number(b.answer !== null));
@@ -20,7 +24,15 @@ export function QuestionList({
   return (
     <section aria-label="Agent questions" className="flex flex-col gap-3">
       {questions.map((question) => (
-        <QuestionCard key={question.id} room={room} question={question} canAct={canAct} onAnswer={onAnswer} />
+        <QuestionCard
+          key={question.id}
+          room={room}
+          question={question}
+          canAct={canAct}
+          allowed={canAnswer(question.personId)}
+          seat={seat}
+          onAnswer={onAnswer}
+        />
       ))}
     </section>
   );
@@ -30,16 +42,21 @@ function QuestionCard({
   room,
   question,
   canAct,
+  allowed,
+  seat,
   onAnswer,
 }: {
-  room: RoomState;
+  room: Snapshot;
   question: Question;
   canAct: boolean;
+  allowed: boolean;
+  seat: string | null;
   onAnswer: (questionId: string, text: string) => void;
 }) {
   const [text, setText] = useState("");
   const asked = personName(room.people, question.personId);
-  const agent = agentName(room.agents, question.agentId);
+  const agent = liveAgentName(room.liveAgents, question.agentId);
+  const enabled = canAct && allowed;
 
   return (
     <article className="rounded-2xl border border-copper bg-card p-4">
@@ -57,14 +74,14 @@ function QuestionCard({
           onSubmit={(event) => {
             event.preventDefault();
             const next = text.trim();
-            if (!next) return;
+            if (!next || !enabled) return;
             onAnswer(question.id, next);
             setText("");
           }}
         >
           <div className="flex flex-wrap gap-2">
             {question.choices.map((choice) => (
-              <Button key={choice} type="button" size="sm" disabled={!canAct} onClick={() => onAnswer(question.id, choice)}>
+              <Button key={choice} type="button" size="sm" disabled={!enabled} onClick={() => onAnswer(question.id, choice)}>
                 {choice}
               </Button>
             ))}
@@ -80,11 +97,14 @@ function QuestionCard({
               onChange={(event) => setText(event.target.value)}
               className="h-10 min-w-0 flex-1 rounded-full border border-line bg-paper px-4 text-sm"
             />
-            <Button type="submit" size="sm" disabled={!canAct || text.trim().length === 0}>
+            <Button type="submit" size="sm" disabled={!enabled || text.trim().length === 0}>
               Send answer
             </Button>
           </div>
-          {canAct ? null : <p className="text-sm text-muted">Pick a seat to answer.</p>}
+          {!seat ? <p className="text-sm text-muted">Pick a seat to answer.</p> : null}
+          {seat && !allowed ? (
+            <p className="text-sm text-muted">Only {asked} or the project manager can answer this.</p>
+          ) : null}
         </form>
       )}
     </article>

@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { people, seatIds } from "@/lib/domain/catalog";
+import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
+import { canAnswerQuestion, canCreateTasks } from "@/lib/domain/lookup";
 import { ActivityFeed } from "./ActivityFeed";
-import { AgentPanel } from "./AgentPanel";
+import { ConnectCursorKey } from "./ConnectCursorKey";
+import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { QuestionList } from "./QuestionList";
 import { SetupPanel } from "./SetupPanel";
@@ -54,6 +56,8 @@ export function ProjectRoom() {
   }
 
   const canAct = Boolean(seat && connected && snapshot);
+  const seated = snapshot?.people.find((person) => person.id === seat);
+  const canAddTasks = Boolean(canAct && canCreateTasks(seated?.role));
 
   return (
     <div className="min-h-dvh overflow-x-clip">
@@ -93,11 +97,22 @@ export function ProjectRoom() {
                   className="h-10 rounded-full bg-ink px-4 text-sm text-card"
                 >
                   Sit as {person.name}
+                  <span className="ml-2 opacity-70">{roleLabel(person.role)}</span>
                 </button>
               ))}
             </div>
           </div>
         </div>
+      ) : null}
+
+      {seat && seated && snapshot ? (
+        <ConnectCursorKey
+          person={seated}
+          connected={snapshot.cursorSync.connectedPersonIds.includes(seat)}
+          canAct={canAct}
+          onConnect={(apiKey) => send({ type: "connect_cursor", apiKey })}
+          onDisconnect={() => send({ type: "disconnect_cursor" })}
+        />
       ) : null}
 
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
@@ -115,7 +130,9 @@ export function ProjectRoom() {
             </section>
             <QuestionList
               room={snapshot}
+              seat={seat}
               canAct={canAct}
+              canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
               onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
             />
             <div className="flex gap-1 lg:hidden" role="tablist" aria-label="Project">
@@ -142,9 +159,10 @@ export function ProjectRoom() {
               <div className="flex min-w-0 flex-col gap-8">
                 <TaskBoard
                   room={snapshot}
-                  canAct={canAct}
-                  credentials={snapshot.credentials}
                   seat={seat}
+                  canAct={canAct}
+                  canCreate={canAddTasks}
+                  credentials={snapshot.credentials}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
@@ -160,7 +178,13 @@ export function ProjectRoom() {
                 />
               </div>
               <div className="flex min-w-0 flex-col gap-8">
-                <AgentPanel room={snapshot} activity={snapshot.activity} />
+                <LiveCursorAgents
+                  room={snapshot}
+                  seat={seat}
+                  seated={seated}
+                  canAct={canAct}
+                  onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                />
                 <TranscriptPanel room={snapshot} seat={seat} />
               </div>
             </div>
@@ -168,9 +192,10 @@ export function ProjectRoom() {
               {tab === "tasks" ? (
                 <TaskBoard
                   room={snapshot}
-                  canAct={canAct}
-                  credentials={snapshot.credentials}
                   seat={seat}
+                  canAct={canAct}
+                  canCreate={canAddTasks}
+                  credentials={snapshot.credentials}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
@@ -179,7 +204,15 @@ export function ProjectRoom() {
                 />
               ) : null}
               {tab === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
-              {tab === "agents" ? <AgentPanel room={snapshot} activity={snapshot.activity} /> : null}
+              {tab === "agents" ? (
+                <LiveCursorAgents
+                  room={snapshot}
+                  seat={seat}
+                  seated={seated}
+                  canAct={canAct}
+                  onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                />
+              ) : null}
               {tab === "activity" ? <ActivityFeed room={snapshot} /> : null}
               {tab === "setup" ? (
                 <SetupPanel

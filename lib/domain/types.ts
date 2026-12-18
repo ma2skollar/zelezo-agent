@@ -12,6 +12,11 @@ export type EventType =
 
 export type TaskStatus = "up_next" | "in_progress" | "needs_input" | "done";
 
+export type PersonRole = "admin" | "pm" | "developer";
+
+/** Every coding agent in the room runs on Grok Build (cloud). */
+export type AgentRuntime = "grok_build";
+
 export type RoomEvent = {
   id: string;
   type: EventType;
@@ -36,21 +41,19 @@ export type Project = {
   request: string;
 };
 
-export type PersonRole = "pm" | "developer";
-
 export type Person = {
   id: string;
   name: string;
   role: PersonRole;
 };
 
-export type AgentRuntime = "grok" | "claude" | "opencode";
-
 export type Agent = {
   id: string;
   name: string;
   ownerId: string;
   runtime: AgentRuntime;
+  /** Optional deep link into the Grok Build / Cursor Cloud agent run. */
+  runUrl?: string | null;
 };
 
 export type Task = {
@@ -148,10 +151,35 @@ export type Presence = {
   online: boolean;
 };
 
+/** Live Cloud Agent from Cursor's API (bc-…). */
+export type LiveCursorAgent = {
+  id: string;
+  name: string;
+  status: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  latestRunId: string | null;
+  runStatus: string | null;
+  runUpdatedAt: string | null;
+  /** Developer who owns this Grok Build agent in Zelezo. */
+  ownerId: string | null;
+};
+
 export type Snapshot = RoomState & {
   activity: Record<string, string>;
   presence: Presence[];
   sessions: AgentSession[];
   credentials: CredentialView[];
   tokens: TokenView[];
+  /** Aggregated live pull from each developer's connected Cursor API key (and optional shared key). */
+  liveAgents: LiveCursorAgent[];
+  cursorSync: {
+    /** True if any developer key or shared CLOUD_AGENTS_API_KEY is connected. */
+    configured: boolean;
+    /** personIds who have connected their own Cursor API key (keys never leave the server). */
+    connectedPersonIds: string[];
+    lastError: string | null;
+    lastSyncedAt: string | null;
+  };
 };

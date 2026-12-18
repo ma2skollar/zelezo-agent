@@ -57,5 +57,5 @@ await new Promise<void>((resolve) => {
 
 const shownHost = hostname === "0.0.0.0" ? "localhost" : hostname;
 console.log(`zelezo room at http://${shownHost}:${port}`);
-console.log(process.env.XAI_API_KEY ? "Grok Build is on the real model." : "Grok Build is on the mock bridge.");
+console.log("Agents appear only after a developer connects a Cursor API key (Live from Cursor).");
 console.log(process.env.MONGODB_URI ? "Room storage is MongoDB." : "Room storage is in memory.");

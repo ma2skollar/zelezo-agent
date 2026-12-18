@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/lookup.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { providerById, providerLabel } from "../lib/domain/providers.ts";
 import { activityFrom, emptyRoom, reduce } from "../lib/domain/reduce.ts";
@@ -6,6 +7,7 @@ import { initialRoom } from "../lib/domain/seed.ts";
 import type {
   AgentSession,
   CredentialView,
+  LiveCursorAgent,
   RoomEvent,
   RoomState,
   SessionSource,
@@ -21,8 +23,8 @@ import { completeWithGrok } from "./bridges/grok.ts";
 import { parseGrokReport } from "./bridges/parse.ts";
 import { promptFor } from "./bridges/prompt.ts";
 import { completeWithProvider } from "./bridges/providers.ts";
-import { liveSchedule } from "./bridges/schedule.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
+import { createCursorClient, mergeLiveAgents, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
 import type { ChatMessage } from "./llm-proxy.ts";
 import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
 import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
@@ -32,6 +34,7 @@ export type BoardRecord = {
   state: RoomState;
   activity: Record<string, string>;
   seen: Record<string, number>;
+  cursorOwners: Record<string, string>;
 };
 
 type Result = { ok: true } | { ok: false; message: string };
@@ -42,6 +45,7 @@ type RoomOptions = {
   env?: {
     XAI_API_KEY?: string;
     ZELEZO_SECRET_KEY?: string;
+    CLOUD_AGENTS_API_KEY?: string;
     [key: string]: string | undefined;
   };
   bridges?: Record<string, AgentBridge>;
@@ -52,6 +56,8 @@ type RoomOptions = {
   credentials?: StoredCredential[];
   tokens?: StoredToken[];
   secret?: string;
+  cursorClient?: CursorClient | null;
+  cursorPollMs?: number;
 };
 
 type OpenSession = {
@@ -90,17 +96,29 @@ function tokenView(token: StoredToken): TokenView {
 }
 
 export function createRoom(options: RoomOptions = {}) {
-  const schedule = options.schedule ?? liveSchedule;
-  const bridges =
-    options.bridges ??
-    createBridges({ XAI_API_KEY: options.env?.XAI_API_KEY ?? process.env.XAI_API_KEY }, schedule);
+  const bridges = options.bridges ?? createBridges();
   const now = options.now ?? (() => new Date().toISOString());
   const store = options.store ?? createMemoryStore();
   const secret = options.secret ?? resolveSecret(options.env?.ZELEZO_SECRET_KEY ?? process.env.ZELEZO_SECRET_KEY);
+  const sharedApiKey = options.env?.CLOUD_AGENTS_API_KEY ?? process.env.CLOUD_AGENTS_API_KEY;
+  /** Optional shared/team key (agents stay unclaimed until PM assigns). Injected client is treated as shared. */
+  const sharedCursorClient: CursorClient | null =
+    options.cursorClient === undefined
+      ? sharedApiKey
+        ? createCursorClient(sharedApiKey)
+        : null
+      : options.cursorClient;
+  /** Per-developer Cursor API keys — never included in snapshots or board sync. */
+  const personCursorKeys = new Map<string, string>();
   let state = options.replay?.length ? options.replay.reduce(reduce, emptyRoom()) : initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
   const remoteSeen: Record<string, number> = {};
+  const cursorOwners: Record<string, string> = {};
+  let liveAgents: LiveCursorAgent[] = [];
+  let cursorLastError: string | null = null;
+  let cursorLastSyncedAt: string | null = null;
+  let cursorPollTimer: ReturnType<typeof setInterval> | null = null;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
   let started = false;
@@ -125,6 +143,10 @@ export function createRoom(options: RoomOptions = {}) {
     });
   }
 
+  function hasCursorSources(): boolean {
+    return Boolean(sharedCursorClient) || personCursorKeys.size > 0;
+  }
+
   function snapshot(): Snapshot {
     const online = new Set(seats.values());
     const nowMs = Date.now();
@@ -138,6 +160,16 @@ export function createRoom(options: RoomOptions = {}) {
       sessions: sessions.map((session) => ({ ...session })),
       credentials: [...credentials.values()].map(credentialView),
       tokens: tokens.map(tokenView),
+      liveAgents: liveAgents.map((agent) => ({
+        ...agent,
+        ownerId: cursorOwners[agent.id] ?? agent.ownerId,
+      })),
+      cursorSync: {
+        configured: hasCursorSources(),
+        connectedPersonIds: [...personCursorKeys.keys()],
+        lastError: cursorLastError,
+        lastSyncedAt: cursorLastSyncedAt,
+      },
     };
   }
 
@@ -380,6 +412,10 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   function createTask(actorId: string, title: string): Result {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canCreateTasks(actor?.role)) {
+      return { ok: false, message: "Only the project manager can add tasks." };
+    }
     const clean = title.trim();
     if (!clean) return { ok: false, message: "Give the task a title." };
     const taskId = `task-${randomUUID()}`;
@@ -410,7 +446,23 @@ export function createRoom(options: RoomOptions = {}) {
     if (assigneeIds.some((id) => !state.people.some((person) => person.id === id))) {
       return { ok: false, message: "That person is not on this project." };
     }
-    if (agentId && !bridges[agentId]) return { ok: false, message: "That agent is not on this project." };
+    const liveList = liveAgents.map((agent) => ({
+      id: agent.id,
+      ownerId: cursorOwners[agent.id] ?? agent.ownerId,
+    }));
+    if (agentId && !liveList.some((agent) => agent.id === agentId)) {
+      return { ok: false, message: "That agent is not in the live Cursor pull. Connect a key and sync first." };
+    }
+    const actor = state.people.find((person) => person.id === actorId);
+    if (actor?.role === "developer" && assigneeIds.some((id) => id !== actor.id)) {
+      return { ok: false, message: "Developers can only assign themselves and their own Cursor agent." };
+    }
+    if (!canAssign(actor, assigneeId, agentId, liveList)) {
+      return {
+        ok: false,
+        message: "Developers can only assign themselves and their own Cursor agent.",
+      };
+    }
     batch(() => {
       push({
         id: randomUUID(),
@@ -425,11 +477,7 @@ export function createRoom(options: RoomOptions = {}) {
         body: task.title,
       });
       const starting = Boolean(agentId) && task.status === "up_next";
-      if (agentId && starting) ctx.setStatus(taskId, "in_progress", agentId, "Picked up the task.");
-      if (agentId && (starting || task.status === "in_progress")) {
-        const updated = state.tasks.find((item) => item.id === taskId);
-        if (updated && updated.status !== "needs_input") bridges[agentId]?.onAssigned(ctx, updated);
-      }
+      if (agentId && starting) ctx.setStatus(taskId, "in_progress", actorId, "Linked a live Cursor agent.");
     });
     return { ok: true };
   }
@@ -495,6 +543,10 @@ export function createRoom(options: RoomOptions = {}) {
     const question = state.questions.find((item) => item.id === questionId);
     if (!question) return { ok: false, message: "That question is not in the room." };
     if (question.answer) return { ok: false, message: "That question already has an answer." };
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canAnswerQuestion(actor, question.personId)) {
+      return { ok: false, message: "Only the project manager or the person asked can answer." };
+    }
     const clean = text.trim();
     if (!clean) return { ok: false, message: "Write an answer first." };
     batch(() => {
@@ -552,7 +604,9 @@ export function createRoom(options: RoomOptions = {}) {
     if (!input.apiKey.trim()) return { ok: false, message: "Paste an API key." };
     const actor = state.people.find((person) => person.id === actorId);
     if (!actor) return { ok: false, message: "That person is not on this project." };
-    if (input.shared && actor.role !== "pm") return { ok: false, message: "Only a project manager can share a key." };
+    if (input.shared && actor.role !== "pm" && actor.role !== "admin") {
+      return { ok: false, message: "Only a project manager can share a key." };
+    }
     const sealed = sealSecret(input.apiKey.trim(), secret);
     const credential: StoredCredential & { apiKey: string } = {
       id: randomUUID(),
@@ -596,9 +650,44 @@ export function createRoom(options: RoomOptions = {}) {
     if (!credential) return { ok: false, message: "That key is not saved." };
     const actor = state.people.find((person) => person.id === actorId);
     const owns = credential.ownerPersonId === actorId;
-    if (!owns && actor?.role !== "pm") return { ok: false, message: "You cannot remove that key." };
+    if (!owns && actor?.role !== "pm" && actor?.role !== "admin") return { ok: false, message: "You cannot remove that key." };
     credentials.delete(credentialId);
     persist(() => store.deleteCredential(credentialId));
+    emit();
+    return { ok: true };
+  }
+
+  function claimAgent(actorId: string, cursorAgentId: string, ownerId: string | null): Result {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!actor) return { ok: false, message: "Unknown seat." };
+    const live = liveAgents.find((agent) => agent.id === cursorAgentId);
+    if (!live && hasCursorSources()) {
+      return { ok: false, message: "That Cursor agent is not in the live list yet. Wait for the next sync." };
+    }
+    if (!live && !hasCursorSources()) {
+      return { ok: false, message: "Connect a Cursor API key first." };
+    }
+    if (ownerId === null) {
+      if (actor.role === "developer" && cursorOwners[cursorAgentId] !== actor.id) {
+        return { ok: false, message: "Developers can only unclaim their own agents." };
+      }
+      if (actor.role !== "admin" && actor.role !== "pm" && cursorOwners[cursorAgentId] !== actor.id) {
+        return { ok: false, message: "Only the project manager can unclaim that agent." };
+      }
+      delete cursorOwners[cursorAgentId];
+      emit();
+      return { ok: true };
+    }
+    if (!state.people.some((person) => person.id === ownerId)) {
+      return { ok: false, message: "That person is not on this project." };
+    }
+    if (actor.role === "developer" && ownerId !== actor.id) {
+      return { ok: false, message: "Developers can only claim agents for themselves." };
+    }
+    if (actor.role !== "admin" && actor.role !== "pm" && actor.role !== "developer") {
+      return { ok: false, message: "You cannot claim agents." };
+    }
+    cursorOwners[cursorAgentId] = ownerId;
     emit();
     return { ok: true };
   }
@@ -665,13 +754,34 @@ export function createRoom(options: RoomOptions = {}) {
     const who = state.people.find((person) => person.id === personId);
     const task = state.tasks.find((item) => item.id === taskId);
     if (!who || !task) return false;
-    if (who.role === "pm") return true;
+    if (who.role === "pm" || who.role === "admin") return true;
     return task.assigneeId === personId || task.assigneeIds.includes(personId);
   }
 
   function canReadPerson(actorId: string, subjectId: string): boolean {
     if (actorId === subjectId) return true;
-    return state.people.find((person) => person.id === actorId)?.role === "pm";
+    const role = state.people.find((person) => person.id === actorId)?.role;
+    return role === "pm" || role === "admin";
+  }
+
+  function connectCursor(actorId: string, apiKey: string): Result {
+    if (!state.people.some((person) => person.id === actorId)) {
+      return { ok: false, message: "Unknown seat." };
+    }
+    personCursorKeys.set(actorId, apiKey);
+    emit();
+    startCursorPoll();
+    void syncCursor();
+    return { ok: true };
+  }
+
+  function disconnectCursor(actorId: string): Result {
+    if (!personCursorKeys.delete(actorId)) {
+      return { ok: false, message: "No Cursor key connected for this seat." };
+    }
+    emit();
+    void syncCursor();
+    return { ok: true };
   }
 
   function handle(socketId: string, message: ClientMessage): Result {
@@ -693,6 +803,12 @@ export function createRoom(options: RoomOptions = {}) {
         return startAgent(actor, message.taskId, message.credentialId, message.model);
       case "bind_session":
         return bindSession(actor, message.taskId);
+      case "claim_agent":
+        return claimAgent(actor, message.cursorAgentId, message.ownerId);
+      case "connect_cursor":
+        return connectCursor(actor, message.apiKey);
+      case "disconnect_cursor":
+        return disconnectCursor(actor);
       default: {
         const unreachable: never = message;
         return unreachable;
@@ -722,10 +838,54 @@ export function createRoom(options: RoomOptions = {}) {
     return task;
   }
 
+  async function syncCursor(): Promise<void> {
+    if (!hasCursorSources()) {
+      liveAgents = [];
+      cursorLastError = null;
+      emit();
+      return;
+    }
+    const batches: LiveCursorAgent[][] = [];
+    const errors: string[] = [];
+    for (const [personId, key] of personCursorKeys) {
+      try {
+        const client = createCursorClient(key);
+        batches.push(await pullLiveAgents(client, cursorOwners, personId));
+      } catch (error) {
+        const who = state.people.find((person) => person.id === personId)?.name ?? personId;
+        errors.push(`${who}: ${error instanceof Error ? error.message : "sync failed"}`);
+      }
+    }
+    if (sharedCursorClient) {
+      try {
+        batches.push(await pullLiveAgents(sharedCursorClient, cursorOwners, null));
+      } catch (error) {
+        errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
+      }
+    }
+    liveAgents = mergeLiveAgents(batches);
+    cursorLastError = errors.length > 0 ? errors.join(" · ") : null;
+    cursorLastSyncedAt = now();
+    emit();
+  }
+
+  function startCursorPoll(): void {
+    if (cursorPollTimer || !hasCursorSources()) return;
+    const ms = options.cursorPollMs ?? 8_000;
+    void syncCursor();
+    cursorPollTimer = setInterval(() => {
+      void syncCursor();
+    }, ms);
+    if (typeof cursorPollTimer === "object" && "unref" in cursorPollTimer) {
+      cursorPollTimer.unref();
+    }
+  }
+
   function start(): void {
     if (started) return;
     started = true;
     for (const bridge of Object.values(bridges)) bridge.start(ctx);
+    startCursorPoll();
   }
 
   function boardRecord(revision: number): BoardRecord {
@@ -739,15 +899,25 @@ export function createRoom(options: RoomOptions = {}) {
       state: structuredClone(state),
       activity: { ...activity },
       seen: { ...remoteSeen },
+      cursorOwners: { ...cursorOwners },
     };
   }
 
-  function replaceBoard(nextState: RoomState, nextActivity: Record<string, string>, seen: Record<string, number>): void {
+  function replaceBoard(
+    nextState: RoomState,
+    nextActivity: Record<string, string>,
+    seen: Record<string, number>,
+    nextOwners?: Record<string, string>,
+  ): void {
     state = structuredClone(nextState);
     for (const key of Object.keys(activity)) delete activity[key];
     Object.assign(activity, nextActivity);
     for (const key of Object.keys(remoteSeen)) delete remoteSeen[key];
     Object.assign(remoteSeen, seen);
+    if (nextOwners) {
+      for (const key of Object.keys(cursorOwners)) delete cursorOwners[key];
+      Object.assign(cursorOwners, nextOwners);
+    }
     emit();
   }
 
@@ -769,6 +939,7 @@ export function createRoom(options: RoomOptions = {}) {
     handle,
     leave,
     start,
+    syncCursor,
     boardRecord,
     replaceBoard,
     touch,
@@ -928,7 +1099,9 @@ export function createRoom(options: RoomOptions = {}) {
       const session = sessions.find((item) => item.id === sessionId);
       if (!session) return { ok: false, message: "That session is not in the room." };
       const actor = state.people.find((person) => person.id === personId);
-      if (session.personId !== personId && actor?.role !== "pm") return { ok: false, message: "That session is not yours." };
+      if (session.personId !== personId && actor?.role !== "pm" && actor?.role !== "admin") {
+        return { ok: false, message: "That session is not yours." };
+      }
       touchSession(session, { status: "done", endedAt: now() });
       push({
         id: randomUUID(),

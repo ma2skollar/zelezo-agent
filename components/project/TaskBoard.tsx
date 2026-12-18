@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { agentName, peopleNames } from "@/lib/domain/lookup";
+import { canAssign, liveAgentName, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
-import type { CredentialView, RoomState, Task, TaskStatus } from "@/lib/domain/types";
+import type { CredentialView, LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
 
 const columnTone: Record<TaskStatus, string> = {
@@ -16,22 +16,25 @@ const columnTone: Record<TaskStatus, string> = {
 
 export function TaskBoard({
   room,
+  seat,
   canAct,
+  canCreate,
   onCreate,
   onAssign,
   credentials,
-  seat,
   onStart,
 }: {
-  room: RoomState;
+  room: Snapshot;
+  seat: string | null;
   canAct: boolean;
+  canCreate: boolean;
   onCreate: (title: string) => void;
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
   credentials: CredentialView[];
-  seat: string | null;
   onStart: (taskId: string, credentialId: string, model?: string) => void;
 }) {
   const [title, setTitle] = useState("");
+  const seated = room.people.find((person) => person.id === seat);
 
   return (
     <section aria-label="Task board" className="min-w-0">
@@ -42,7 +45,7 @@ export function TaskBoard({
           onSubmit={(event) => {
             event.preventDefault();
             const next = title.trim();
-            if (!next) return;
+            if (!next || !canCreate) return;
             onCreate(next);
             setTitle("");
           }}
@@ -54,11 +57,12 @@ export function TaskBoard({
             id="new-task"
             value={title}
             maxLength={120}
-            placeholder="New task"
+            placeholder={canCreate ? "New task" : "Only the PM can add tasks"}
+            disabled={!canCreate}
             onChange={(event) => setTitle(event.target.value)}
-            className="h-10 min-h-10 w-full min-w-0 shrink-0 rounded-full border border-line bg-card px-4 text-sm sm:flex-1"
+            className="h-10 min-h-10 w-full min-w-0 shrink-0 rounded-full border border-line bg-card px-4 text-sm disabled:opacity-60 sm:flex-1"
           />
-          <Button type="submit" disabled={!canAct || title.trim().length === 0}>
+          <Button type="submit" disabled={!canCreate || title.trim().length === 0}>
             Add task
           </Button>
         </form>
@@ -78,7 +82,9 @@ export function TaskBoard({
                   <TaskCard
                     key={task.id}
                     room={room}
+                    liveAgents={room.liveAgents}
                     task={task}
+                    seated={seated}
                     canAct={canAct}
                     onAssign={onAssign}
                     tone={columnTone[status]}
@@ -98,7 +104,9 @@ export function TaskBoard({
 
 function TaskCard({
   room,
+  liveAgents,
   task,
+  seated,
   canAct,
   onAssign,
   tone,
@@ -106,8 +114,10 @@ function TaskCard({
   seat,
   onStart,
 }: {
-  room: RoomState;
+  room: Snapshot;
+  liveAgents: LiveCursorAgent[];
   task: Task;
+  seated: Person | undefined;
   canAct: boolean;
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
   tone: string;
@@ -115,25 +125,35 @@ function TaskCard({
   seat: string | null;
   onStart: (taskId: string, credentialId: string, model?: string) => void;
 }) {
-  const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? room.people[0]?.id ?? "");
+  const defaultAssignee =
+    seated?.role === "developer" ? seated.id : (task.assigneeId ?? room.people[0]?.id ?? "");
+  const ownedAgents = liveAgents.filter(
+    (agent) => !seated || seated.role !== "developer" || agent.ownerId === seated.id,
+  );
+  const defaultAgent =
+    task.agentId && ownedAgents.some((agent) => agent.id === task.agentId)
+      ? task.agentId
+      : (ownedAgents.find((agent) => agent.ownerId === defaultAssignee)?.id ?? "");
+  const [assigneeId, setAssigneeId] = useState(defaultAssignee);
   const [alsoId, setAlsoId] = useState("");
-  const [agentId, setAgentId] = useState(task.agentId ?? "");
+  const [agentId, setAgentId] = useState(defaultAgent);
   const [credentialId, setCredentialId] = useState("");
   const mine = credentials.filter((item) => item.ownerPersonId === null || item.ownerPersonId === seat);
+  const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, liveAgents);
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
       <h4 className="break-words font-medium leading-6">{task.title}</h4>
       <p className="mt-2 break-words text-sm text-muted">
         {peopleNames(room.people, task.assigneeIds.length > 0 ? task.assigneeIds : task.assigneeId ? [task.assigneeId] : [])} ·{" "}
-        {agentName(room.agents, task.agentId)}
+        {liveAgentName(liveAgents, task.agentId)}
       </p>
       {task.status === "done" ? null : (
         <form
           className="mt-3 flex min-w-0 flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!assigneeId) return;
+            if (!assigneeId || !assignAllowed) return;
             const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];
             onAssign(task.id, assigneeId, agentId || null, assigneeIds);
           }}
@@ -145,35 +165,46 @@ function TaskCard({
             <select
               id={`person-${task.id}`}
               value={assigneeId}
-              onChange={(event) => setAssigneeId(event.target.value)}
+              onChange={(event) => {
+                const next = event.target.value;
+                setAssigneeId(next);
+                const match = liveAgents.find((agent) => agent.ownerId === next);
+                if (match) setAgentId(match.id);
+              }}
               className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
             >
-              {room.people.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
-            </select>
-            <label className="sr-only" htmlFor={`also-${task.id}`}>
-              Also assign {task.title}
-            </label>
-            <select
-              id={`also-${task.id}`}
-              value={alsoId}
-              onChange={(event) => setAlsoId(event.target.value)}
-              className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
-            >
-              <option value="">No second developer</option>
               {room.people
-                .filter((person) => person.id !== assigneeId)
+                .filter((person) => seated?.role !== "developer" || person.id === seated.id)
                 .map((person) => (
                   <option key={person.id} value={person.id}>
-                    Also {person.name}
+                    {person.name}
                   </option>
                 ))}
             </select>
+            {seated?.role === "admin" || seated?.role === "pm" ? (
+              <>
+                <label className="sr-only" htmlFor={`also-${task.id}`}>
+                  Also assign {task.title}
+                </label>
+                <select
+                  id={`also-${task.id}`}
+                  value={alsoId}
+                  onChange={(event) => setAlsoId(event.target.value)}
+                  className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
+                >
+                  <option value="">No second developer</option>
+                  {room.people
+                    .filter((person) => person.id !== assigneeId)
+                    .map((person) => (
+                      <option key={person.id} value={person.id}>
+                        Also {person.name}
+                      </option>
+                    ))}
+                </select>
+              </>
+            ) : null}
             <label className="sr-only" htmlFor={`agent-${task.id}`}>
-              Agent for {task.title}
+              Cursor agent for {task.title}
             </label>
             <select
               id={`agent-${task.id}`}
@@ -182,14 +213,17 @@ function TaskCard({
               className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
             >
               <option value="">No agent</option>
-              {room.agents.map((agent) => (
+              {ownedAgents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
-                  {agent.name}
+                  {agent.name} ({agent.id.slice(0, 12)}…)
                 </option>
               ))}
             </select>
+            {liveAgents.length === 0 ? (
+              <p className="text-xs text-muted">Connect a Cursor API key to assign a live agent.</p>
+            ) : null}
           </div>
-          <Button type="submit" variant="secondary" size="sm" disabled={!canAct} aria-label={`Assign ${task.title}`}>
+          <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`Assign ${task.title}`}>
             Assign
           </Button>
         </form>

@@ -1,8 +1,15 @@
-import { actorName, agentName, personName } from "./lookup.ts";
+import { actorName, liveAgentName, personName } from "./lookup.ts";
 import { statusLabel } from "./status.ts";
-import type { RoomEvent, RoomState } from "./types.ts";
+import type { RoomEvent, RoomState, Snapshot } from "./types.ts";
 
-export function describeEvent(event: RoomEvent, state: RoomState): string {
+function namedAgents(state: RoomState | Snapshot): Array<{ id: string; name: string }> {
+  if ("liveAgents" in state && Array.isArray(state.liveAgents) && state.liveAgents.length > 0) {
+    return state.liveAgents;
+  }
+  return state.agents;
+}
+
+export function describeEvent(event: RoomEvent, state: RoomState | Snapshot): string {
   const actor = actorName(state, event.actorId);
   const task = state.tasks.find((item) => item.id === event.taskId);
   const title = task ? `“${task.title}”` : event.taskId ? "a task" : "";
@@ -14,7 +21,7 @@ export function describeEvent(event: RoomEvent, state: RoomState): string {
       return `${actor} added “${event.body}”.`;
     case "task_assigned": {
       const who = personName(state.people, event.personId);
-      const withAgent = event.agentId ? ` with ${agentName(state.agents, event.agentId)}` : "";
+      const withAgent = event.agentId ? ` with ${liveAgentName(namedAgents(state), event.agentId)}` : "";
       return `${actor} assigned ${title || "a task"} to ${who}${withAgent}.`;
     }
     case "status_changed":

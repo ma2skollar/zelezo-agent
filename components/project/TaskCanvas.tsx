@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { roleLabel } from "@/lib/domain/catalog";
 import { isLaunchFailure } from "@/lib/domain/dispatch";
+import { formatTokens, formatWhen } from "@/lib/domain/format";
 import { NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel } from "@/lib/domain/status";
-import type { CredentialView, RoomEvent, Snapshot, Task, TaskStatus, Turn } from "@/lib/domain/types";
-import { agentLeaves, leafSignal, peopleIdsOnTask, personSignal, taskSignal, type WorkSignal } from "@/lib/domain/work";
+import type { CredentialView, Question, RoomEvent, Snapshot, Task, TaskStatus, Turn } from "@/lib/domain/types";
+import { agentLeaves, leafSignal, peopleIdsOnTask, personSignal, sessionIdsForLeaf, taskSignal, type AgentLeaf, type WorkSignal } from "@/lib/domain/work";
 import { cn } from "@/lib/utils";
 import { QuestionList } from "./QuestionList";
 import { StatusMark } from "./StatusMark";
@@ -19,7 +20,11 @@ function boardLabel(status: TaskStatus): string {
   return statusLabel(status);
 }
 
-type Depth = { level: "tasks" } | { level: "people"; taskId: string } | { level: "agents"; taskId: string; personId: string };
+type Depth =
+  | { level: "tasks" }
+  | { level: "people"; taskId: string }
+  | { level: "agents"; taskId: string; personId: string }
+  | { level: "log"; taskId: string; personId: string; leafId: string };
 
 function eventText(events: RoomEvent[], taskId: string, personId?: string): string {
   for (let index = events.length - 1; index >= 0; index -= 1) {
@@ -64,6 +69,104 @@ function useTaskTurns(seat: string | null, taskIds: string[], version: string) {
   }, [seat, ids, version]);
 
   return turns;
+}
+
+type SessionLog = { turns: Turn[]; nextCursor: string | null; error: string | null };
+
+async function readSessionLog(seat: string, sessionId: string, before?: string): Promise<SessionLog> {
+  const params = new URLSearchParams({ limit: "200" });
+  if (before) params.set("before", before);
+  try {
+    const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}?${params}`, {
+      headers: { "x-zelezo-person": seat },
+    });
+    const body = (await response.json()) as { turns?: Turn[]; nextCursor?: string | null; error?: string };
+    if (!response.ok) return { turns: [], nextCursor: null, error: body.error ?? "The log could not be loaded." };
+    return { turns: body.turns ?? [], nextCursor: body.nextCursor ?? null, error: null };
+  } catch {
+    return { turns: [], nextCursor: null, error: "The log could not be loaded." };
+  }
+}
+
+function orderedTurns(pages: Record<string, SessionLog>): Turn[] {
+  const seen = new Set<string>();
+  const turns: Turn[] = [];
+  for (const page of Object.values(pages)) {
+    for (const turn of page.turns) {
+      if (seen.has(turn.id)) continue;
+      seen.add(turn.id);
+      turns.push(turn);
+    }
+  }
+  turns.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq);
+  return turns;
+}
+
+function useAgentLogs(seat: string | null, sessionIds: string[], version: string) {
+  const [record, setRecord] = useState<{ stamp: string; pages: Record<string, SessionLog> }>({ stamp: "", pages: {} });
+  const [olderPending, setOlderPending] = useState<string | null>(null);
+  const key = sessionIds.slice().sort().join("\n");
+  const stamp = seat && key ? `${seat}:${key}` : "";
+  const generation = useRef(0);
+  const fresh = record.stamp === stamp;
+  const pages = fresh ? record.pages : {};
+  const loading = Boolean(stamp) && !fresh;
+  const loadingOlder = fresh && olderPending === stamp;
+
+  useEffect(() => {
+    if (!seat || !stamp) return;
+    const ticket = ++generation.current;
+    let cancelled = false;
+    void Promise.all(key.split("\n").map(async (sessionId) => [sessionId, await readSessionLog(seat, sessionId)] as const)).then((rows) => {
+      if (cancelled || ticket !== generation.current) return;
+      setRecord({ stamp, pages: Object.fromEntries(rows) });
+      setOlderPending(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [seat, key, stamp, version]);
+
+  const turns = orderedTurns(pages);
+  const hasOlder = Object.values(pages).some((page) => page.nextCursor);
+  const error = turns.length === 0 ? (Object.values(pages).find((page) => page.error)?.error ?? null) : null;
+
+  async function older() {
+    if (!seat || !fresh || !hasOlder || loadingOlder) return;
+    const ticket = generation.current;
+    const requestStamp = stamp;
+    setOlderPending(requestStamp);
+    try {
+      const rows = await Promise.all(
+        Object.entries(pages).map(async ([sessionId, page]) => {
+          if (!page.nextCursor) return [sessionId, page] as const;
+          const olderPage = await readSessionLog(seat, sessionId, page.nextCursor);
+          if (olderPage.error) return [sessionId, { ...page, error: olderPage.error }] as const;
+          return [sessionId, { turns: [...olderPage.turns, ...page.turns], nextCursor: olderPage.nextCursor, error: null }] as const;
+        }),
+      );
+      if (ticket !== generation.current) return;
+      setRecord({ stamp: requestStamp, pages: Object.fromEntries(rows) });
+    } finally {
+      if (ticket === generation.current) setOlderPending((current) => (current === requestStamp ? null : current));
+    }
+  }
+
+  return { turns, loading, error, hasOlder, loadingOlder, older };
+}
+
+function questionsForLeaf(leaf: AgentLeaf, taskId: string, questions: Question[], sessions: Snapshot["sessions"]): Question[] {
+  const sessionIds = new Set(sessionIdsForLeaf(leaf, taskId, sessions));
+  return questions.filter((question) => {
+    if (question.taskId !== taskId) return false;
+    if (question.sessionId && sessionIds.has(question.sessionId)) return true;
+    if (leaf.kind === "live") return question.agentId === leaf.id;
+    return leaf.session.agentId !== null && question.agentId === leaf.session.agentId;
+  });
+}
+
+function leafOnTask(room: Snapshot, task: Task, personId: string, leafId: string): AgentLeaf | null {
+  return agentLeaves(task, personId, room.sessions, room.liveAgents).find((leaf) => leaf.id === leafId) ?? null;
 }
 
 function frame(signal: WorkSignal): string {
@@ -160,22 +263,30 @@ export function TaskCanvas({
   const turns = useTaskTurns(seat, logIds, version);
 
   const pickedTask = picked.level === "tasks" ? null : (room.tasks.find((task) => task.id === picked.taskId) ?? null);
-  const pickedPerson = picked.level === "agents" ? (room.people.find((person) => person.id === picked.personId) ?? null) : null;
+  const pickedPersonId = picked.level === "agents" || picked.level === "log" ? picked.personId : null;
+  const pickedPerson = pickedPersonId ? (room.people.find((person) => person.id === pickedPersonId) ?? null) : null;
+  const pickedLeaf =
+    picked.level === "log" && pickedTask && pickedPerson ? leafOnTask(room, pickedTask, pickedPerson.id, picked.leafId) : null;
   const depth: Depth =
     picked.level !== "tasks" && !pickedTask
       ? { level: "tasks" }
-      : picked.level === "agents" && !pickedPerson
+      : (picked.level === "agents" || picked.level === "log") && !pickedPerson
         ? { level: "people", taskId: picked.taskId }
-        : picked;
+        : picked.level === "log" && !pickedLeaf
+          ? { level: "agents", taskId: picked.taskId, personId: picked.personId }
+          : picked;
   const openTask = depth.level === "tasks" ? null : pickedTask;
-  const openPerson = depth.level === "agents" ? pickedPerson : null;
+  const openPerson = depth.level === "agents" || depth.level === "log" ? pickedPerson : null;
+  const openLeaf = depth.level === "log" ? pickedLeaf : null;
 
   const heading =
-    depth.level === "agents" && openPerson
-      ? openPerson.name
-      : depth.level === "people" && openTask
-        ? openTask.title
-        : boardLabel(section);
+    depth.level === "log" && openLeaf
+      ? openLeaf.name
+      : depth.level === "agents" && openPerson
+        ? openPerson.name
+        : depth.level === "people" && openTask
+          ? openTask.title
+          : boardLabel(section);
 
   return (
     <div className="flex flex-col gap-6">
@@ -197,10 +308,26 @@ export function TaskCanvas({
                 </button>
               </>
             ) : null}
-            {openPerson ? (
+            {openPerson && openTask ? (
               <>
                 <span aria-hidden>/</span>
-                <span className="text-foreground">{openPerson.name}</span>
+                {openLeaf ? (
+                  <button
+                    type="button"
+                    className="max-w-64 truncate hover:text-foreground"
+                    onClick={() => setDepth({ level: "agents", taskId: openTask.id, personId: openPerson.id })}
+                  >
+                    {openPerson.name}
+                  </button>
+                ) : (
+                  <span className="text-foreground">{openPerson.name}</span>
+                )}
+              </>
+            ) : null}
+            {openLeaf ? (
+              <>
+                <span aria-hidden>/</span>
+                <span className="max-w-64 truncate text-foreground">{openLeaf.name}</span>
               </>
             ) : null}
           </nav>
@@ -209,6 +336,9 @@ export function TaskCanvas({
             <p className="mt-1 max-w-xl text-sm leading-6 text-muted">
               Three dots means an agent is working. An exclamation mark means it is waiting on someone. A check means the run finished.
             </p>
+          ) : null}
+          {depth.level === "agents" ? (
+            <p className="mt-1 max-w-xl text-sm leading-6 text-muted">Open an agent to read its model log.</p>
           ) : null}
         </div>
         {depth.level === "tasks" ? (
@@ -297,6 +427,22 @@ export function TaskCanvas({
           canAnswer={canAnswer}
           onAnswer={onAnswer}
           onStart={onStart}
+          onInstruct={onInstruct}
+          onOpenLog={(leafId) => setDepth({ level: "log", taskId: openTask.id, personId: openPerson.id, leafId })}
+        />
+      ) : null}
+
+      {depth.level === "log" && openTask && openPerson && openLeaf ? (
+        <AgentLog
+          room={room}
+          task={openTask}
+          leaf={openLeaf}
+          preview={turns[openTask.id] ?? []}
+          seat={seat}
+          canAct={canAct}
+          version={version}
+          canAnswer={canAnswer}
+          onAnswer={onAnswer}
           onInstruct={onInstruct}
         />
       ) : null}
@@ -474,6 +620,7 @@ function AgentLevel({
   onAnswer,
   onStart,
   onInstruct,
+  onOpenLog,
 }: {
   room: Snapshot;
   task: Task;
@@ -486,6 +633,7 @@ function AgentLevel({
   onAnswer: (questionId: string, text: string) => void;
   onStart: (taskId: string, credentialId: string, model?: string) => void;
   onInstruct: (agentId: string, taskId: string, text: string) => void;
+  onOpenLog: (leafId: string) => void;
 }) {
   const person = room.people.find((item) => item.id === personId);
   const leaves = agentLeaves(task, personId, room.sessions, room.liveAgents);
@@ -539,12 +687,11 @@ function AgentLevel({
       <div className="grid gap-4 lg:grid-cols-2">
         {leaves.map((leaf) => {
           const signal = leafSignal(leaf, task.id, room.sessions, room.questions);
-          const ownTurns =
-            leaf.kind === "session" ? turns.filter((turn) => turn.sessionId === leaf.session.id) : turns.filter((turn) => turn.personId === personId);
-          const backdrop = newestText(ownTurns.length > 0 ? ownTurns : turns) || eventText(room.events, task.id, personId);
+          const ownIds = new Set(sessionIdsForLeaf(leaf, task.id, room.sessions));
+          const backdrop = newestText(turns.filter((turn) => ownIds.has(turn.sessionId)));
           if (leaf.kind === "session") {
             return (
-              <TileShell key={leaf.id} signal={signal} backdrop={backdrop} label={`${leaf.name}, ${signal}`} tall>
+              <TileShell key={leaf.id} signal={signal} backdrop={backdrop} label={`${leaf.name}, ${signal}`} tall onOpen={() => onOpenLog(leaf.id)}>
                 <h3 className="text-lg font-medium">{leaf.name}</h3>
                 <p className="mt-1 text-sm text-muted">
                   {leaf.session.source} · {leaf.session.status}
@@ -562,6 +709,7 @@ function AgentLevel({
               signal={signal}
               backdrop={backdrop}
               canAct={canAct}
+              onOpen={() => onOpenLog(leaf.id)}
               onInstruct={(text) => onInstruct(leaf.agent.id, task.id, text)}
             />
           );
@@ -579,6 +727,7 @@ function AgentCommand({
   signal,
   backdrop,
   canAct,
+  onOpen,
   onInstruct,
 }: {
   name: string;
@@ -588,20 +737,26 @@ function AgentCommand({
   signal: WorkSignal;
   backdrop: string;
   canAct: boolean;
+  onOpen: () => void;
   onInstruct: (text: string) => void;
 }) {
   const [text, setText] = useState("");
 
   return (
     <article aria-label={`${name}, ${signal}`} className={cn("overflow-hidden rounded-3xl border bg-card", frame(signal))}>
-      <div className="relative h-28 border-b border-line">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`Open log for ${name}`}
+        className="relative block h-28 w-full border-b border-line text-left"
+      >
         <p aria-hidden className="line-clamp-4 p-4 pr-16 font-mono text-[12px] leading-5 text-muted">
           {backdrop || "No model log yet"}
         </p>
         <span className="absolute right-3 top-3">
           <StatusMark signal={signal} />
         </span>
-      </div>
+      </button>
       <form
         className="flex flex-col gap-3 p-4"
         onSubmit={(event) => {
@@ -618,9 +773,14 @@ function AgentCommand({
             <p className="mt-1 truncate font-mono text-xs text-muted">{agentId}</p>
             <p className="mt-1 text-sm text-muted">{runStatus}</p>
           </div>
-          <a href={url} target="_blank" rel="noreferrer" className="shrink-0 text-sm text-copper hover:underline">
-            Open
-          </a>
+          <div className="flex shrink-0 gap-3">
+            <button type="button" onClick={onOpen} className="text-sm text-copper hover:underline">
+              Log
+            </button>
+            <a href={url} target="_blank" rel="noreferrer" className="text-sm text-copper hover:underline">
+              Open
+            </a>
+          </div>
         </div>
         <label className="sr-only" htmlFor={`command-${agentId}`}>
           Command for {name}
@@ -642,5 +802,146 @@ function AgentCommand({
         </div>
       </form>
     </article>
+  );
+}
+
+function AgentLog({
+  room,
+  task,
+  leaf,
+  preview,
+  seat,
+  canAct,
+  version,
+  canAnswer,
+  onAnswer,
+  onInstruct,
+}: {
+  room: Snapshot;
+  task: Task;
+  leaf: AgentLeaf;
+  preview: Turn[];
+  seat: string | null;
+  canAct: boolean;
+  version: string;
+  canAnswer: (questionPersonId: string) => boolean;
+  onAnswer: (questionId: string, text: string) => void;
+  onInstruct: (agentId: string, taskId: string, text: string) => void;
+}) {
+  const sessionIds = sessionIdsForLeaf(leaf, task.id, room.sessions);
+  const logs = useAgentLogs(seat, sessionIds, version);
+  const previewTurns = preview.filter((turn) => sessionIds.includes(turn.sessionId));
+  const shown = logs.turns.length > 0 ? logs.turns : logs.loading ? previewTurns : [];
+  const related = questionsForLeaf(leaf, task.id, room.questions, room.sessions);
+  const detail =
+    leaf.kind === "session"
+      ? `${leaf.session.provider} · ${leaf.session.model} · ${leaf.session.source} · ${leaf.session.status}`
+      : `${leaf.agent.runStatus ?? leaf.agent.status}`;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <QuestionList
+        room={{ ...room, questions: related }}
+        seat={seat}
+        canAct={canAct}
+        canAnswer={canAnswer}
+        onAnswer={onAnswer}
+        taskId={task.id}
+      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted">{detail}</p>
+        {leaf.kind === "live" ? (
+          <a href={leaf.agent.url} target="_blank" rel="noreferrer" className="text-sm text-copper hover:underline">
+            Open
+          </a>
+        ) : null}
+      </div>
+      {leaf.kind === "live" ? (
+        <article className="rounded-3xl border border-line bg-card p-4">
+          <p className="mb-3 truncate font-mono text-xs text-muted">{leaf.agent.id}</p>
+          <CommandBox name={leaf.name} agentId={leaf.agent.id} canAct={canAct} onInstruct={(text) => onInstruct(leaf.agent.id, task.id, text)} />
+        </article>
+      ) : null}
+      <section aria-label="Model log" className="flex flex-col gap-3">
+        {!seat ? <p className="text-sm text-muted">Pick a seat to read logs.</p> : null}
+        {logs.error && shown.length === 0 ? (
+          <p role="alert" className="text-sm text-copper-deep">
+            {logs.error}
+          </p>
+        ) : null}
+        {logs.hasOlder ? (
+          <button type="button" onClick={() => void logs.older()} disabled={logs.loadingOlder} className="self-start text-sm text-copper-deep disabled:opacity-50">
+            {logs.loadingOlder ? "Loading older turns…" : "Load older turns"}
+          </button>
+        ) : null}
+        {shown.length === 0 && !logs.loading && !logs.error ? <p className="text-sm text-muted">No model log yet.</p> : null}
+        {shown.length === 0 && logs.loading ? <p className="text-sm text-muted">Loading the log…</p> : null}
+        <ol className="flex flex-col gap-2">
+          {shown.map((turn) => (
+            <li key={turn.id} className="rounded-2xl bg-paper px-4 py-3">
+              <p className="text-xs font-medium uppercase tracking-wide text-copper-deep">
+                {turn.role}
+                {turn.toolName ? ` · ${turn.toolName}` : ""}
+                {turn.model ? ` · ${turn.model}` : ""}
+                <span className="ml-2 font-normal normal-case tracking-normal text-muted">{formatWhen(turn.createdAt)}</span>
+              </p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{turn.content}</p>
+              {turn.inputTokens != null || turn.outputTokens != null ? (
+                <p className="mt-2 text-xs text-muted">
+                  {turn.inputTokens != null ? `${formatTokens(turn.inputTokens)} in` : ""}
+                  {turn.inputTokens != null && turn.outputTokens != null ? " · " : ""}
+                  {turn.outputTokens != null ? `${formatTokens(turn.outputTokens)} out` : ""}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ol>
+      </section>
+    </div>
+  );
+}
+
+function CommandBox({
+  name,
+  agentId,
+  canAct,
+  onInstruct,
+}: {
+  name: string;
+  agentId: string;
+  canAct: boolean;
+  onInstruct: (text: string) => void;
+}) {
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = text.trim();
+        if (!next || !canAct) return;
+        onInstruct(next);
+        setText("");
+      }}
+    >
+      <label className="sr-only" htmlFor={`log-command-${agentId}`}>
+        Command for {name}
+      </label>
+      <textarea
+        id={`log-command-${agentId}`}
+        value={text}
+        maxLength={2000}
+        rows={3}
+        placeholder="Tell this agent what to do next"
+        onChange={(event) => setText(event.target.value)}
+        className="w-full resize-y rounded-2xl border border-line bg-paper px-3 py-2 text-sm text-foreground"
+      />
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs leading-5 text-muted">A running agent is steered. A finished agent starts another run.</p>
+        <Button type="submit" disabled={!canAct || text.trim().length === 0}>
+          Send
+        </Button>
+      </div>
+    </form>
   );
 }

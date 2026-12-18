@@ -178,16 +178,26 @@ function TaskCard({
   const ownedAgents = liveAgents.filter(
     (agent) => !seated || seated.role !== "developer" || agent.ownerId === seated.id,
   );
+  const keyReady =
+    Boolean(seat && room.cursorSync.connectedPersonIds.includes(seat)) || room.cursorSync.configured;
   const defaultAgent =
     task.agentId && ownedAgents.some((agent) => agent.id === task.agentId)
       ? task.agentId
-      : (ownedAgents.find((agent) => agent.ownerId === defaultAssignee)?.id ?? "");
+      : (ownedAgents.find((agent) => agent.ownerId === defaultAssignee)?.id ??
+        (keyReady ? NEW_CURSOR_AGENT : ""));
   const [assigneeId, setAssigneeId] = useState(defaultAssignee);
   const [alsoId, setAlsoId] = useState("");
   const [agentId, setAgentId] = useState(defaultAgent);
   const [credentialId, setCredentialId] = useState("");
+  const [localNote, setLocalNote] = useState<string | null>(null);
   const mine = credentials.filter((item) => item.ownerPersonId === null || item.ownerPersonId === seat);
   const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, liveAgents);
+  const launching = agentId === NEW_CURSOR_AGENT;
+  const sendingExisting = Boolean(agentId && agentId !== NEW_CURSOR_AGENT);
+  const latestDispatch = [...room.events]
+    .reverse()
+    .find((event) => event.taskId === task.id && event.type === "agent_update");
+  const assignLabel = launching ? "Launch in Grok Build" : sendingExisting ? "Send to Grok Build" : "Assign person only";
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
@@ -208,9 +218,23 @@ function TaskCard({
           className="mt-3 flex min-w-0 flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!assigneeId || !assignAllowed) return;
+            if (!assigneeId || !assignAllowed) {
+              setLocalNote(!canAct ? "Pick a seat and wait until the room is live." : "You cannot assign with this seat.");
+              return;
+            }
+            if ((launching || sendingExisting) && !keyReady) {
+              setLocalNote("Connect a Cursor API key in the banner first.");
+              return;
+            }
             const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];
             onAssign(task.id, assigneeId, agentId || null, assigneeIds);
+            setLocalNote(
+              launching
+                ? "Launching a new Grok Build agent… watch Activity and Live from Cursor."
+                : sendingExisting
+                  ? "Sending the task prompt to that Grok Build agent…"
+                  : "Assigned the person only — pick “New Grok Build agent” to create one.",
+            );
           }}
         >
           <div className="flex min-w-0 flex-col gap-2">
@@ -223,6 +247,7 @@ function TaskCard({
               onChange={(event) => {
                 const next = event.target.value;
                 setAssigneeId(next);
+                if (agentId === NEW_CURSOR_AGENT) return;
                 const match = liveAgents.find((agent) => agent.ownerId === next);
                 if (match) setAgentId(match.id);
               }}
@@ -264,10 +289,13 @@ function TaskCard({
             <select
               id={`agent-${task.id}`}
               value={agentId}
-              onChange={(event) => setAgentId(event.target.value)}
+              onChange={(event) => {
+                setAgentId(event.target.value);
+                setLocalNote(null);
+              }}
               className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
             >
-              <option value="">No agent</option>
+              <option value="">No agent (person only)</option>
               <option value={NEW_CURSOR_AGENT}>New Grok Build agent</option>
               {ownedAgents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
@@ -275,12 +303,20 @@ function TaskCard({
                 </option>
               ))}
             </select>
-            {room.cursorSync.connectedPersonIds.length === 0 && !room.cursorSync.configured ? (
-              <p className="text-xs text-muted">Connect a Cursor API key to assign or launch a Grok Build agent.</p>
+            {!keyReady ? (
+              <p className="text-xs text-copper-deep">Connect a Cursor API key in the banner before launching or sending to Grok Build.</p>
+            ) : null}
+            {localNote ? (
+              <p role="status" className="text-xs text-muted">
+                {localNote}
+              </p>
+            ) : null}
+            {latestDispatch ? (
+              <p className="break-words text-xs text-muted">Last update: {latestDispatch.body}</p>
             ) : null}
           </div>
-          <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`Assign ${task.title}`}>
-            Assign
+          <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`${assignLabel} for ${task.title}`}>
+            {assignLabel}
           </Button>
         </form>
       )}

@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { canAssign, agentName, personName } from "@/lib/domain/lookup";
+import { canAssign, liveAgentName, personName } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
-import type { Person, RoomState, Task, TaskStatus } from "@/lib/domain/types";
+import type { LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
 
 const columnTone: Record<TaskStatus, string> = {
@@ -22,7 +22,7 @@ export function TaskBoard({
   onCreate,
   onAssign,
 }: {
-  room: RoomState;
+  room: Snapshot;
   seat: string | null;
   canAct: boolean;
   canCreate: boolean;
@@ -78,6 +78,7 @@ export function TaskBoard({
                   <TaskCard
                     key={task.id}
                     room={room}
+                    liveAgents={room.liveAgents}
                     task={task}
                     seated={seated}
                     canAct={canAct}
@@ -96,13 +97,15 @@ export function TaskBoard({
 
 function TaskCard({
   room,
+  liveAgents,
   task,
   seated,
   canAct,
   onAssign,
   tone,
 }: {
-  room: RoomState;
+  room: Snapshot;
+  liveAgents: LiveCursorAgent[];
   task: Task;
   seated: Person | undefined;
   canAct: boolean;
@@ -111,20 +114,22 @@ function TaskCard({
 }) {
   const defaultAssignee =
     seated?.role === "developer" ? seated.id : (task.assigneeId ?? room.people[0]?.id ?? "");
-  const ownedAgents = room.agents.filter((agent) => !seated || seated.role !== "developer" || agent.ownerId === seated.id);
+  const ownedAgents = liveAgents.filter(
+    (agent) => !seated || seated.role !== "developer" || agent.ownerId === seated.id,
+  );
   const defaultAgent =
     task.agentId && ownedAgents.some((agent) => agent.id === task.agentId)
       ? task.agentId
       : (ownedAgents.find((agent) => agent.ownerId === defaultAssignee)?.id ?? "");
   const [assigneeId, setAssigneeId] = useState(defaultAssignee);
   const [agentId, setAgentId] = useState(defaultAgent);
-  const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, room.agents);
+  const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, liveAgents);
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
       <h4 className="break-words font-medium leading-6">{task.title}</h4>
       <p className="mt-2 break-words text-sm text-muted">
-        {personName(room.people, task.assigneeId)} · {agentName(room.agents, task.agentId)}
+        {personName(room.people, task.assigneeId)} · {liveAgentName(liveAgents, task.agentId)}
       </p>
       {task.status === "done" ? null : (
         <form
@@ -145,7 +150,7 @@ function TaskCard({
               onChange={(event) => {
                 const next = event.target.value;
                 setAssigneeId(next);
-                const match = room.agents.find((agent) => agent.ownerId === next);
+                const match = liveAgents.find((agent) => agent.ownerId === next);
                 if (match) setAgentId(match.id);
               }}
               className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
@@ -159,7 +164,7 @@ function TaskCard({
                 ))}
             </select>
             <label className="sr-only" htmlFor={`agent-${task.id}`}>
-              Agent for {task.title}
+              Cursor agent for {task.title}
             </label>
             <select
               id={`agent-${task.id}`}
@@ -170,10 +175,13 @@ function TaskCard({
               <option value="">No agent</option>
               {ownedAgents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
-                  {agent.name}
+                  {agent.name} ({agent.id.slice(0, 12)}…)
                 </option>
               ))}
             </select>
+            {liveAgents.length === 0 ? (
+              <p className="text-xs text-muted">Connect a Cursor API key to assign a live agent.</p>
+            ) : null}
           </div>
           <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`Assign ${task.title}`}>
             Assign

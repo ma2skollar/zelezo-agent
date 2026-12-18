@@ -84,7 +84,7 @@ export type Presence = {
   online: boolean;
 };
 
-/** Live Cloud Agent from Cursor's API (bc-…), not the demo Lindenhof bridges. */
+/** Live Cloud Agent from Cursor's API (bc-…). */
 export type LiveCursorAgent = {
   id: string;
   name: string;

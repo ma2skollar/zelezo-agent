@@ -59,15 +59,8 @@ test("two laptops see the same task and the same answer", async () => {
     lena.send(JSON.stringify({ type: "create_task", title }));
     const created = await seen;
     assert.equal(created.tasks.some((task) => task.title === title), true);
-
-    const answered = waitFor(
-      lena,
-      (snapshot) => snapshot.questions.some((question) => question.id === "q-repair" && question.answer === "Write a reply draft"),
-    );
-    sara.send(JSON.stringify({ type: "answer", questionId: "q-repair", text: "Write a reply draft" }));
-    const after = await answered;
-    assert.equal(after.tasks.find((task) => task.id === "reply-drafts")?.status, "in_progress");
-    assert.equal(after.presence.filter((person) => person.online).length, 2);
+    assert.equal(created.agents.length, 0);
+    assert.equal(created.presence.filter((person) => person.online).length, 2);
   } finally {
     lena.close();
     sara.close();
@@ -119,14 +112,9 @@ test("the Vercel upgrade hands the same room protocol to the browser", async () 
   try {
     const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
     sara.send(JSON.stringify({ type: "join", personId: "sara" }));
-    await joined;
-    const answered = waitFor(
-      sara,
-      (snapshot) => snapshot.questions.some((question) => question.id === "q-repair" && question.answer === "Write a reply draft"),
-    );
-    sara.send(JSON.stringify({ type: "answer", questionId: "q-repair", text: "Write a reply draft" }));
-    const after = await answered;
-    assert.equal(after.tasks.find((task) => task.id === "reply-drafts")?.status, "in_progress");
+    const after = await joined;
+    assert.equal(after.agents.length, 0);
+    assert.equal(after.presence.some((person) => person.personId === "sara" && person.online), true);
   } finally {
     sara.close();
     if (previous === undefined) delete (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT];

@@ -2,9 +2,9 @@
 
 import { describeEvent } from "@/lib/domain/describe";
 import { formatWhen } from "@/lib/domain/format";
-import type { RoomState } from "@/lib/domain/types";
+import type { Snapshot } from "@/lib/domain/types";
 
-export function ActivityFeed({ room }: { room: RoomState }) {
+export function ActivityFeed({ room }: { room: Snapshot }) {
   const events = [...room.events].reverse().slice(0, 12);
   return (
     <section aria-label="Activity" className="min-w-0">

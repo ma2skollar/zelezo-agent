@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { personName, agentName } from "@/lib/domain/lookup";
-import type { Question, RoomState } from "@/lib/domain/types";
+import { personName, liveAgentName } from "@/lib/domain/lookup";
+import type { Question, Snapshot } from "@/lib/domain/types";
 
 export function QuestionList({
   room,
@@ -12,7 +12,7 @@ export function QuestionList({
   canAnswer,
   onAnswer,
 }: {
-  room: RoomState;
+  room: Snapshot;
   seat: string | null;
   canAct: boolean;
   canAnswer: (questionPersonId: string) => boolean;
@@ -46,7 +46,7 @@ function QuestionCard({
   seat,
   onAnswer,
 }: {
-  room: RoomState;
+  room: Snapshot;
   question: Question;
   canAct: boolean;
   allowed: boolean;
@@ -55,7 +55,7 @@ function QuestionCard({
 }) {
   const [text, setText] = useState("");
   const asked = personName(room.people, question.personId);
-  const agent = agentName(room.agents, question.agentId);
+  const agent = liveAgentName(room.liveAgents, question.agentId);
   const enabled = canAct && allowed;
 
   return (

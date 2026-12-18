@@ -5,8 +5,7 @@ import { activityFrom, reduce } from "../lib/domain/reduce.ts";
 import { initialRoom } from "../lib/domain/seed.ts";
 import type { LiveCursorAgent, RoomEvent, RoomState, Snapshot, TaskStatus } from "../lib/domain/types.ts";
 import { createBridges } from "./bridges/index.ts";
-import { liveSchedule } from "./bridges/schedule.ts";
-import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
+import type { AgentBridge, BridgeContext } from "./bridges/types.ts";
 import { createCursorClient, mergeLiveAgents, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
 
 export type BoardRecord = {
@@ -21,8 +20,7 @@ type Result = { ok: true } | { ok: false; message: string };
 
 type RoomOptions = {
   autostart?: boolean;
-  schedule?: Schedule;
-  env?: { XAI_API_KEY?: string; CLOUD_AGENTS_API_KEY?: string };
+  env?: { CLOUD_AGENTS_API_KEY?: string };
   bridges?: Record<string, AgentBridge>;
   now?: () => string;
   cursorClient?: CursorClient | null;
@@ -30,10 +28,7 @@ type RoomOptions = {
 };
 
 export function createRoom(options: RoomOptions = {}) {
-  const schedule = options.schedule ?? liveSchedule;
-  const bridges =
-    options.bridges ??
-    createBridges({ XAI_API_KEY: options.env?.XAI_API_KEY ?? process.env.XAI_API_KEY }, schedule);
+  const bridges = options.bridges ?? createBridges();
   const now = options.now ?? (() => new Date().toISOString());
   const sharedApiKey = options.env?.CLOUD_AGENTS_API_KEY ?? process.env.CLOUD_AGENTS_API_KEY;
   /** Optional shared/team key (agents stay unclaimed until PM assigns). Injected client is treated as shared. */
@@ -210,12 +205,18 @@ export function createRoom(options: RoomOptions = {}) {
     if (!state.people.some((person) => person.id === assigneeId)) {
       return { ok: false, message: "That person is not on this project." };
     }
-    if (agentId && !bridges[agentId]) return { ok: false, message: "That agent is not on this project." };
+    const liveList = liveAgents.map((agent) => ({
+      id: agent.id,
+      ownerId: cursorOwners[agent.id] ?? agent.ownerId,
+    }));
+    if (agentId && !liveList.some((agent) => agent.id === agentId)) {
+      return { ok: false, message: "That agent is not in the live Cursor pull. Connect a key and sync first." };
+    }
     const actor = state.people.find((person) => person.id === actorId);
-    if (!canAssign(actor, assigneeId, agentId, state.agents)) {
+    if (!canAssign(actor, assigneeId, agentId, liveList)) {
       return {
         ok: false,
-        message: "Developers can only assign themselves and their own Grok Build agent.",
+        message: "Developers can only assign themselves and their own Cursor agent.",
       };
     }
     batch(() => {
@@ -231,11 +232,7 @@ export function createRoom(options: RoomOptions = {}) {
         body: task.title,
       });
       const starting = Boolean(agentId) && task.status === "up_next";
-      if (agentId && starting) ctx.setStatus(taskId, "in_progress", agentId, "Picked up the task.");
-      if (agentId && (starting || task.status === "in_progress")) {
-        const updated = state.tasks.find((item) => item.id === taskId);
-        if (updated && updated.status !== "needs_input") bridges[agentId]?.onAssigned(ctx, updated);
-      }
+      if (agentId && starting) ctx.setStatus(taskId, "in_progress", actorId, "Linked a live Cursor agent.");
     });
     return { ok: true };
   }

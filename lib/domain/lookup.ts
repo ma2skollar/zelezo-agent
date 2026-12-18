@@ -70,7 +70,7 @@ export function canAssign(
   actor: Person | undefined,
   assigneeId: string,
   agentId: string | null,
-  agents: Agent[],
+  agents: Array<{ id: string; ownerId: string | null }>,
 ): boolean {
   if (!actor) return false;
   if (actor.role === "admin" || actor.role === "pm") return true;
@@ -79,6 +79,11 @@ export function canAssign(
   if (!agentId) return true;
   const agent = agents.find((item) => item.id === agentId);
   return Boolean(agent && agent.ownerId === actor.id);
+}
+
+export function liveAgentName(agents: Array<{ id: string; name: string }>, id: string | null | undefined): string {
+  if (!id) return "No agent";
+  return agents.find((agent) => agent.id === id)?.name ?? id;
 }
 
 export function canAnswerQuestion(actor: Person | undefined, questionPersonId: string): boolean {

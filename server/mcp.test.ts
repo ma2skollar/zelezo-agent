@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
-import { taskId, userId } from "../lib/domain/ids.ts";
+import { userId } from "../lib/domain/ids.ts";
 import { handleApi } from "./api.ts";
 import { bootRoom } from "./boot.ts";
 import { createMemoryStore } from "./store.ts";
@@ -11,7 +11,14 @@ test("MCP can post an update and wait for an answer", async () => {
   const store = createMemoryStore();
   const secret = "test-secret-key-32bytes-minimum";
   const room = await bootRoom({}, { store, secret, autostart: false });
+  const projectId = room.snapshot().project.id;
+  room.ensurePerson({ id: userId.lena, name: "Lena", role: "pm", email: null, memberships: [{ projectId, role: "pm" }] });
+  room.ensurePerson({ id: userId.tom, name: "Tom", role: "developer", email: null, memberships: [{ projectId, role: "developer" }] });
   room.handle("lena-laptop", { type: "join", personId: userId.lena });
+  const created = room.handle("lena-laptop", { type: "create_task", title: "Sort the mail" });
+  assert.equal(created.ok, true);
+  const mailTask = room.snapshot().tasks.find((task) => task.title === "Sort the mail")?.id;
+  assert.ok(mailTask);
   const issued = room.mintToken(userId.tom, "CLI", ["mcp", "proxy", "ingest", "read"]);
   const server = createServer((req, res) => {
     void handleApi(req, res, room);
@@ -38,7 +45,7 @@ test("MCP can post an update and wait for an answer", async () => {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
-      params: { name: "post_update", arguments: { taskId: taskId.sortMail, body: "Twelve threads are rent questions." } },
+      params: { name: "post_update", arguments: { taskId: mailTask, body: "Twelve threads are rent questions." } },
     });
     assert.match(updated.result?.content?.[0]?.text ?? "", /"ok":true/);
     assert.match(room.snapshot().events.at(-1)?.body ?? "", /rent questions/);
@@ -50,7 +57,7 @@ test("MCP can post an update and wait for an answer", async () => {
       params: {
         name: "ask_team",
         arguments: {
-          taskId: taskId.sortMail,
+          taskId: mailTask,
           body: "File rent questions under the house account?",
           choices: ["Yes", "No"],
           waitMs: 2000,

@@ -1,3 +1,4 @@
+import { emptyRoom } from "../lib/domain/reduce.ts";
 import type { Schedule } from "./bridges/types.ts";
 import { openStore } from "./mongo-store.ts";
 import { createRoom, type Room } from "./room.ts";
@@ -17,12 +18,17 @@ export async function bootRoom(
 ): Promise<Room> {
   const store = options.store ?? (await openStore(env));
   const secret = options.secret ?? resolveSecret(env.ZELEZO_SECRET_KEY);
-  const [events, sessions, credentials, tokens] = await Promise.all([
+  const [events, sessions, credentials, tokens, people, project] = await Promise.all([
     store.loadEvents(),
     store.loadSessions(),
     store.loadCredentials(),
     store.loadTokens(),
+    store.loadPeople(),
+    store.loadProject(),
   ]);
+  const initial = emptyRoom();
+  if (project) initial.project = project;
+  if (people.length > 0) initial.people = people;
   const room = createRoom({
     autostart: options.autostart,
     schedule: options.schedule,
@@ -30,6 +36,7 @@ export async function bootRoom(
     env,
     store,
     secret,
+    initial,
     replay: events.length > 0 ? events : undefined,
     sessions,
     credentials,

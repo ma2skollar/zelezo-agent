@@ -1,9 +1,26 @@
-import { projectShell } from "./catalog.ts";
 import { taskId as taskIds, userId } from "./ids.ts";
 import { emptyRoom, reduce } from "./reduce.ts";
-import type { RoomEvent, RoomState } from "./types.ts";
+import type { Person, Project, RoomEvent, RoomState } from "./types.ts";
 
-const projectId = projectShell.id;
+const lindenhof: Project = {
+  id: "lindenhof",
+  name: "Email module",
+  client: "Hausverwaltung Lindenhof",
+  request: "",
+  createdAt: "2026-12-18T07:00:00.000Z",
+};
+
+function person(id: string, name: string, role: Person["role"]): Person {
+  return { id, name, role, email: null, memberships: [{ projectId: lindenhof.id, role }] };
+}
+
+const lindenhofPeople: Person[] = [
+  person(userId.lena, "Lena", "pm"),
+  person(userId.tom, "Tom", "developer"),
+  person(userId.sara, "Sara", "developer"),
+];
+
+const projectId = lindenhof.id;
 
 function at(hours: string, minutes: string): string {
   return `2026-12-18T${hours}:${minutes}:00.000Z`;
@@ -122,5 +139,6 @@ export const seedEvents: RoomEvent[] = [
 ];
 
 export function initialRoom(): RoomState {
-  return seedEvents.reduce(reduce, emptyRoom());
+  const base = emptyRoom();
+  return seedEvents.reduce(reduce, { ...base, project: { ...lindenhof }, people: lindenhofPeople.map((item) => ({ ...item, memberships: item.memberships.map((membership) => ({ ...membership })) })) });
 }

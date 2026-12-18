@@ -19,6 +19,15 @@ type Cached = { client: MongoClient; uri: string };
 
 const globalCache = globalThis as { __zelezoMongo?: Cached };
 
+export async function mongoDb(uri: string) {
+  if (!globalCache.__zelezoMongo || globalCache.__zelezoMongo.uri !== uri) {
+    const client = new MongoClient(uri);
+    await client.connect();
+    globalCache.__zelezoMongo = { client, uri };
+  }
+  return globalCache.__zelezoMongo.client.db("zelezo");
+}
+
 function stripId<T extends { id?: string }>(doc: (T & { _id?: unknown }) | null): T | null {
   if (!doc) return null;
   const copy = { ...doc };
@@ -35,12 +44,7 @@ function stripId<T extends { id?: string }>(doc: (T & { _id?: unknown }) | null)
  * - `projects` — the board, including its event log and shared keys
  */
 export async function createMongoStore(uri: string): Promise<RoomStore> {
-  if (!globalCache.__zelezoMongo || globalCache.__zelezoMongo.uri !== uri) {
-    const client = new MongoClient(uri);
-    await client.connect();
-    globalCache.__zelezoMongo = { client, uri };
-  }
-  const database = globalCache.__zelezoMongo.client.db("zelezo");
+  const database = await mongoDb(uri);
   const users = database.collection<UserDocument>("users");
   const tasks = database.collection<TaskDocument>("tasks");
   const projects = database.collection<ProjectDocument>("projects");

@@ -1,4 +1,4 @@
-import type { AgentSession, LiveCursorAgent, Question, SessionStatus, Task } from "./types.ts";
+import type { AgentSession, LiveCursorAgent, Question, RoomEvent, SessionStatus, Task, Turn } from "./types.ts";
 
 /**
  * What a tile should show.
@@ -156,4 +156,48 @@ export function personSignal(
 
 export function runIsBusy(runStatus: string | null): boolean {
   return runStatus === "RUNNING" || runStatus === "CREATING" || runStatus === "WAITING_FOR_BACKGROUND_WORK";
+}
+
+export type AgentLogLine = {
+  id: string;
+  role: string;
+  text: string;
+};
+
+function logRole(type: string): string {
+  if (type === "user" || type === "user_message") return "User";
+  if (type === "assistant" || type === "assistant_message") return "Agent";
+  if (type === "tool") return "Tool";
+  if (type === "system") return "System";
+  return type.replaceAll("_", " ");
+}
+
+/**
+ * The log opened from an agent tile.
+ * A Cursor conversation wins, because it is that agent's own transcript.
+ * Otherwise the room's turns for the session, then the task events for that agent.
+ */
+export function agentLogLines(
+  conversation: Array<{ id: string; type: string; text: string }>,
+  turns: Turn[],
+  events: RoomEvent[],
+): AgentLogLine[] {
+  const fromConversation = conversation.flatMap((message) => {
+    const text = message.text.trim();
+    if (!text) return [];
+    return [{ id: message.id, role: logRole(message.type), text }];
+  });
+  if (fromConversation.length > 0) return fromConversation;
+  const fromTurns = turns.flatMap((turn) => {
+    const text = turn.content.trim();
+    if (!text) return [];
+    const role = turn.toolName ? `${logRole(turn.role)} · ${turn.toolName}` : logRole(turn.role);
+    return [{ id: turn.id, role, text }];
+  });
+  if (fromTurns.length > 0) return fromTurns;
+  return events.flatMap((event) => {
+    const text = event.body.trim();
+    if (!text) return [];
+    return [{ id: event.id, role: "Update", text }];
+  });
 }

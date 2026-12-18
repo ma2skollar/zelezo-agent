@@ -71,6 +71,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
 
   if (path === "/mcp") return handleMcp(request, room);
 
+  const agentConversation = path.match(/^\/api\/agents\/([^/]+)\/conversation$/);
   const taskTranscript = path.match(/^\/api\/tasks\/([^/]+)\/transcript$/);
   const personTranscript = path.match(/^\/api\/people\/([^/]+)\/transcript$/);
   const sessionDetail = path.match(/^\/api\/sessions\/([^/]+)$/);
@@ -134,6 +135,13 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const result = room.revokeToken(actor.personId, decodeURIComponent(tokenId[1]));
       return json(result.ok ? 200 : 400, result.ok ? { ok: true } : { error: result.message });
+    }
+
+    if (method === "GET" && agentConversation?.[1]) {
+      const actor = await actorFrom(request, room, "read");
+      if ("error" in actor) return json(actor.status, { error: actor.error });
+      const result = await room.agentConversation(actor.personId, decodeURIComponent(agentConversation[1]));
+      return json(result.ok ? 200 : 400, result.ok ? { messages: result.messages } : { error: result.message });
     }
 
     if (method === "GET" && taskTranscript?.[1]) {
@@ -331,6 +339,7 @@ function roomHandles(path: string): boolean {
   if (path === "/mcp") return true;
   if (path === "/api/room" || path === "/api/credentials" || path === "/api/tokens" || path === "/api/sessions") return true;
   if (path.startsWith("/api/credentials/") || path.startsWith("/api/tokens/") || path.startsWith("/api/sessions/")) return true;
+  if (path.startsWith("/api/agents/") && path.endsWith("/conversation")) return true;
   if (path.startsWith("/api/tasks/") && path.endsWith("/transcript")) return true;
   if (path.startsWith("/api/people/") && path.endsWith("/transcript")) return true;
   if (path.startsWith("/api/ingest/") || path.startsWith("/api/proxy/")) return true;

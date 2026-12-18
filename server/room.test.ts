@@ -291,3 +291,75 @@ test("a command steers a running Cursor agent and is refused for someone else's 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("the owner and the project manager can read an agent conversation", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/runs/run-1")) {
+      return new Response(
+        JSON.stringify({
+          id: "run-1",
+          agentId: "bc-sara-1",
+          status: "FINISHED",
+          createdAt: "2026-12-18T12:04:00.000Z",
+          updatedAt: "2026-12-18T12:05:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/conversation")) {
+      return new Response(
+        JSON.stringify({
+          messages: [
+            { id: "m1", type: "user_message", text: "Draft the rent reply" },
+            { id: "m2", type: "assistant_message", text: "Here is the draft." },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/v1/agents?")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-sara-1",
+              name: "Sara reply drafts",
+              status: "IDLE",
+              url: "https://cursor.com/agents/bc-sara-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: "run-1",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: userId.sara });
+    room.handle("tom-laptop", { type: "join", personId: userId.tom });
+    room.handle("lena-laptop", { type: "join", personId: userId.lena });
+    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
+    await room.syncCursor();
+    const refused = await room.agentConversation(userId.tom, "bc-sara-1");
+    assert.equal(refused.ok, false);
+    const owner = await room.agentConversation(userId.sara, "bc-sara-1");
+    assert.equal(owner.ok, true);
+    if (owner.ok) assert.equal(owner.messages[1]?.text, "Here is the draft.");
+    const manager = await room.agentConversation(userId.lena, "bc-sara-1");
+    assert.equal(manager.ok, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

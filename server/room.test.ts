@@ -161,6 +161,77 @@ test("assigning a Cursor agent requires it in the live pull and sends a Grok Bui
   }
 });
 
+test("sync keeps owned agents that Cursor has not listed yet", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: { CLOUD_AGENT_REPOSITORY: "https://github.com/example/repo" },
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  let listEmpty = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(_input);
+    if (url.includes("/v1/agents?") && !url.includes("/runs") && !url.includes("/usage")) {
+      return new Response(JSON.stringify({ items: listEmpty ? [] : [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (init?.method === "POST" && url.endsWith("/v1/agents")) {
+      return new Response(
+        JSON.stringify({
+          agent: {
+            id: "bc-owned-1",
+            name: "Owned agent",
+            status: "ACTIVE",
+            url: "https://cursor.com/agents/bc-owned-1",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+            latestRunId: "run-owned",
+          },
+          run: {
+            id: "run-owned",
+            agentId: "bc-owned-1",
+            status: "CREATING",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 0 },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    await room.handle("sara-laptop", { type: "join", personId: "sara" });
+    await room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
+    const launched = await room.handle("sara-laptop", {
+      type: "assign",
+      taskId: "reply-drafts",
+      assigneeId: "sara",
+      agentId: "__new__",
+    });
+    assert.equal(launched.ok, true);
+    listEmpty = true;
+    await room.syncCursor();
+    assert.equal(room.snapshot().liveAgents.some((agent) => agent.id === "bc-owned-1"), true);
+    assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, "bc-owned-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("assigning __new__ creates a Grok Build agent and links it", async () => {
   const room = createRoom({
     autostart: false,

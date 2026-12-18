@@ -168,6 +168,7 @@ export function ProjectRoom() {
                   canAct={canAct}
                   canCreate={canAddTasks}
                   credentials={snapshot.credentials}
+                  roomError={error}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
@@ -211,6 +212,7 @@ export function ProjectRoom() {
                   canAct={canAct}
                   canCreate={canAddTasks}
                   credentials={snapshot.credentials}
+                  roomError={error}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })

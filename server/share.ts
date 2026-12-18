@@ -170,6 +170,10 @@ export function attachBoardShare(room: Room, client: ShareClient): BoardLink {
   }
 
   const unsubscribe = room.subscribe(() => enqueue());
+  room.setBoardRefresh(async () => {
+    await chain;
+    await pull();
+  });
 
   return {
     ready: pull,
@@ -185,6 +189,7 @@ export function attachBoardShare(room: Room, client: ShareClient): BoardLink {
       return chain;
     },
     close() {
+      room.setBoardRefresh(null);
       unsubscribe();
     },
   };

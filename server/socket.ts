@@ -7,11 +7,23 @@ function send(socket: WebSocket, message: ServerMessage): void {
   if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
 }
 
-function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSocket.RawData): void {
-  void onMessageAsync(room, socket, socketId, data);
+function onMessage(
+  room: Room,
+  socket: WebSocket,
+  socketId: string,
+  data: WebSocket.RawData,
+  beforeCommand?: () => Promise<void>,
+): void {
+  void onMessageAsync(room, socket, socketId, data, beforeCommand);
 }
 
-async function onMessageAsync(room: Room, socket: WebSocket, socketId: string, data: WebSocket.RawData): Promise<void> {
+async function onMessageAsync(
+  room: Room,
+  socket: WebSocket,
+  socketId: string,
+  data: WebSocket.RawData,
+  beforeCommand?: () => Promise<void>,
+): Promise<void> {
   const raw = data.toString();
   if (raw.length > 20_000) {
     send(socket, { type: "error", message: "That message is too long." });
@@ -29,12 +41,22 @@ async function onMessageAsync(room: Room, socket: WebSocket, socketId: string, d
     send(socket, { type: "error", message: "Unreadable message." });
     return;
   }
+  try {
+    if (beforeCommand) await beforeCommand();
+  } catch (error) {
+    console.error("Room sync failed.", error instanceof Error ? error.message : "unknown");
+  }
   const result = await room.handle(socketId, message.data);
   if (!result.ok) send(socket, { type: "error", message: result.message });
 }
 
-export function bindRoomSocket(room: Room, socket: WebSocket, options?: { beforeOpen?: () => Promise<void> }): void {
+export function bindRoomSocket(
+  room: Room,
+  socket: WebSocket,
+  options?: { beforeOpen?: () => Promise<void>; beforeCommand?: () => Promise<void> },
+): void {
   const socketId = randomUUID();
+  const beforeCommand = options?.beforeCommand ?? options?.beforeOpen;
   const unsubscribe = room.subscribe((snapshot) => {
     send(socket, { type: "snapshot", room: snapshot });
   });
@@ -44,7 +66,7 @@ export function bindRoomSocket(room: Room, socket: WebSocket, options?: { before
   });
 
   if (!options?.beforeOpen) {
-    socket.on("message", (data) => onMessage(room, socket, socketId, data));
+    socket.on("message", (data) => onMessage(room, socket, socketId, data, beforeCommand));
     send(socket, { type: "snapshot", room: room.snapshot() });
     return;
   }
@@ -56,7 +78,7 @@ export function bindRoomSocket(room: Room, socket: WebSocket, options?: { before
       queued.push(data);
       return;
     }
-    onMessage(room, socket, socketId, data);
+    onMessage(room, socket, socketId, data, beforeCommand);
   });
 
   void (async () => {
@@ -68,6 +90,6 @@ export function bindRoomSocket(room: Room, socket: WebSocket, options?: { before
     if (socket.readyState !== socket.OPEN) return;
     open = true;
     send(socket, { type: "snapshot", room: room.snapshot() });
-    for (const data of queued) onMessage(room, socket, socketId, data);
+    for (const data of queued) onMessage(room, socket, socketId, data, beforeCommand);
   })();
 }

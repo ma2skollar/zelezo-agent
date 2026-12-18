@@ -9,6 +9,9 @@ export async function GET() {
   await connection();
   const room = await readyRoom();
   return upgradeWebSocket((socket) => {
-    bindRoomSocket(room, socket, { beforeOpen: beforeRoomCommand });
+    bindRoomSocket(room, socket, {
+      beforeOpen: beforeRoomCommand,
+      beforeCommand: beforeRoomCommand,
+    });
   });
 }

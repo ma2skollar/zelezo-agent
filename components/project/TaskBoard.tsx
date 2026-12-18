@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { canAssign, liveAgentName, NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
@@ -27,6 +27,7 @@ export function TaskBoard({
   onStart,
   onAnswer,
   canAnswer,
+  roomError,
 }: {
   room: Snapshot;
   seat: string | null;
@@ -38,6 +39,7 @@ export function TaskBoard({
   onStart: (taskId: string, credentialId: string, model?: string) => void;
   onAnswer: (questionId: string, text: string) => void;
   canAnswer: (questionPersonId: string) => boolean;
+  roomError?: string | null;
 }) {
   const [title, setTitle] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
@@ -102,6 +104,7 @@ export function TaskBoard({
                     onStart={onStart}
                     open={openId === task.id}
                     onOpen={() => setOpenId((current) => (current === task.id ? null : task.id))}
+                    roomError={roomError}
                   />
                 ))}
               </div>
@@ -159,6 +162,7 @@ function TaskCard({
   onStart,
   open,
   onOpen,
+  roomError,
 }: {
   room: Snapshot;
   liveAgents: LiveCursorAgent[];
@@ -172,6 +176,7 @@ function TaskCard({
   onStart: (taskId: string, credentialId: string, model?: string) => void;
   open: boolean;
   onOpen: () => void;
+  roomError?: string | null;
 }) {
   const defaultAssignee =
     seated?.role === "developer" ? seated.id : (task.assigneeId ?? room.people[0]?.id ?? "");
@@ -190,6 +195,7 @@ function TaskCard({
   const [agentId, setAgentId] = useState(defaultAgent);
   const [credentialId, setCredentialId] = useState("");
   const [localNote, setLocalNote] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const mine = credentials.filter((item) => item.ownerPersonId === null || item.ownerPersonId === seat);
   const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, liveAgents);
   const launching = agentId === NEW_CURSOR_AGENT;
@@ -197,7 +203,35 @@ function TaskCard({
   const latestDispatch = [...room.events]
     .reverse()
     .find((event) => event.taskId === task.id && event.type === "agent_update");
-  const assignLabel = launching ? "Launch in Grok Build" : sendingExisting ? "Send to Grok Build" : "Assign person only";
+  const assignLabel = pending
+    ? launching
+      ? "Launching…"
+      : sendingExisting
+        ? "Sending…"
+        : "Assigning…"
+    : launching
+      ? "Launch in Grok Build"
+      : sendingExisting
+        ? "Send to Grok Build"
+        : "Assign person only";
+
+  useEffect(() => {
+    if (!pending) return;
+    if (roomError) {
+      setPending(false);
+      setLocalNote(roomError);
+      return;
+    }
+    if (launching && task.agentId && task.agentId !== NEW_CURSOR_AGENT) {
+      setPending(false);
+      setLocalNote(`Linked ${liveAgentName(liveAgents, task.agentId)}.`);
+    } else if (!launching && !sendingExisting && task.assigneeId === assigneeId) {
+      setPending(false);
+    } else if (sendingExisting && task.agentId === agentId) {
+      setPending(false);
+      setLocalNote(`Linked ${liveAgentName(liveAgents, task.agentId)}.`);
+    }
+  }, [pending, roomError, task.agentId, task.assigneeId, launching, sendingExisting, agentId, assigneeId, liveAgents]);
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
@@ -227,10 +261,11 @@ function TaskCard({
               return;
             }
             const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];
+            setPending(true);
             onAssign(task.id, assigneeId, agentId || null, assigneeIds);
             setLocalNote(
               launching
-                ? "Launching a new Grok Build agent… watch Activity and Live from Cursor."
+                ? "Launching a new Grok Build agent… this can take a few seconds."
                 : sendingExisting
                   ? "Sending the task prompt to that Grok Build agent…"
                   : "Assigned the person only — pick “New Grok Build agent” to create one.",
@@ -307,7 +342,7 @@ function TaskCard({
               <p className="text-xs text-copper-deep">Connect a Cursor API key in the banner before launching or sending to Grok Build.</p>
             ) : null}
             {localNote ? (
-              <p role="status" className="text-xs text-muted">
+              <p role="status" className={cn("text-xs", roomError && pending === false && localNote === roomError ? "text-copper-deep" : "text-muted")}>
                 {localNote}
               </p>
             ) : null}
@@ -315,7 +350,13 @@ function TaskCard({
               <p className="break-words text-xs text-muted">Last update: {latestDispatch.body}</p>
             ) : null}
           </div>
-          <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`${assignLabel} for ${task.title}`}>
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            disabled={!assignAllowed || pending}
+            aria-label={`${assignLabel} for ${task.title}`}
+          >
             {assignLabel}
           </Button>
         </form>

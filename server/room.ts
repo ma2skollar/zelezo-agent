@@ -115,6 +115,8 @@ export function createRoom(options: RoomOptions = {}) {
       : options.cursorClient;
   /** Per-developer Cursor API keys — never included in snapshots or board sync. */
   const personCursorKeys = new Map<string, string>();
+  /** Pull shared board state after long awaits (Grok Build create) so CAS does not wipe the assign. */
+  let boardRefresh: (() => Promise<void>) | null = null;
   let state = options.replay?.length ? options.replay.reduce(reduce, emptyRoom()) : initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
@@ -124,6 +126,7 @@ export function createRoom(options: RoomOptions = {}) {
   let cursorLastError: string | null = null;
   let cursorLastSyncedAt: string | null = null;
   let cursorPollTimer: ReturnType<typeof setInterval> | null = null;
+  let syncEpoch = 0;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
   let started = false;
@@ -551,48 +554,77 @@ export function createRoom(options: RoomOptions = {}) {
     let linkedId = agentId;
     let linkedName = liveAgents.find((agent) => agent.id === agentId)?.name ?? agentId;
     let linkedUrl: string | null = liveAgents.find((agent) => agent.id === agentId)?.url ?? null;
+    let createdAgent: Awaited<ReturnType<CursorClient["createAgent"]>> | null = null;
+    let followUpRun: Awaited<ReturnType<CursorClient["createRun"]>> | null = null;
 
     try {
       if (launchNew) {
         const { repositoryUrl, startingRef } = repositoryConfig();
-        const created = await client.createAgent({
+        console.info("Grok Build createAgent", {
+          taskId,
+          assigneeId: assigneeIds[0],
+          repositoryUrl: repositoryUrl ?? "(none)",
+        });
+        createdAgent = await client.createAgent({
           prompt,
           name: task.title.slice(0, 100),
           repositoryUrl,
           startingRef,
         });
-        linkedId = created.agent.id;
-        linkedName = created.agent.name;
-        linkedUrl = created.agent.url || null;
-        cursorOwners[linkedId] = assigneeIds[0]!;
-        liveAgents = mergeLiveAgents([
-          liveAgents,
-          [
-            {
-              id: linkedId,
-              name: created.agent.name,
-              status: created.agent.status,
-              url: created.agent.url,
-              createdAt: created.agent.createdAt,
-              updatedAt: created.agent.updatedAt,
-              latestRunId: created.run?.id ?? created.agent.latestRunId ?? null,
-              runStatus: created.run?.status ?? "CREATING",
-              runUpdatedAt: created.run?.updatedAt ?? created.agent.updatedAt,
-              ownerId: assigneeIds[0]!,
-            },
-          ],
-        ]);
-        startCursorPoll();
+        linkedId = createdAgent.agent.id;
+        linkedName = createdAgent.agent.name || task.title;
+        linkedUrl = createdAgent.agent.url || null;
+        if (!linkedId.startsWith("bc-")) {
+          return {
+            ok: false,
+            message: "Grok Build create returned no agent id. Check the Cursor API key permissions.",
+          };
+        }
       } else {
-        const run = await client.createRun(agentId, prompt);
-        cursorOwners[agentId] = cursorOwners[agentId] ?? assigneeIds[0]!;
+        followUpRun = await client.createRun(agentId, prompt);
         linkedName = liveAgents.find((agent) => agent.id === agentId)?.name ?? agentId;
-        publishUpdate(actorId, agentId, taskId, `Grok Build run ${run.id} started (${run.status}).`);
       }
     } catch (error) {
       const detail = error instanceof Error ? error.message : "unknown error";
       console.error("Grok Build dispatch failed", detail);
       return { ok: false, message: `Grok Build failed: ${detail}` };
+    }
+
+    // Refresh shared board after the long Cursor call so a concurrent Redis write
+    // cannot replaceBoard-away this assignment in the subsequent share push.
+    if (boardRefresh) {
+      try {
+        await boardRefresh();
+      } catch (error) {
+        console.error("Board refresh after Grok Build failed", error instanceof Error ? error.message : "unknown");
+      }
+    }
+    const taskNow = state.tasks.find((item) => item.id === taskId);
+    if (!taskNow) return { ok: false, message: "That task is not on the board." };
+    if (taskNow.status === "done") return { ok: false, message: "That task is already done." };
+
+    if (launchNew && createdAgent) {
+      cursorOwners[linkedId] = assigneeIds[0]!;
+      liveAgents = mergeLiveAgents([
+        liveAgents,
+        [
+          {
+            id: linkedId,
+            name: linkedName,
+            status: createdAgent.agent.status || "ACTIVE",
+            url: createdAgent.agent.url || `https://cursor.com/agents/${linkedId}`,
+            createdAt: createdAgent.agent.createdAt || now(),
+            updatedAt: createdAgent.agent.updatedAt || now(),
+            latestRunId: createdAgent.run?.id ?? createdAgent.agent.latestRunId ?? null,
+            runStatus: createdAgent.run?.status ?? "CREATING",
+            runUpdatedAt: createdAgent.run?.updatedAt ?? createdAgent.agent.updatedAt ?? now(),
+            ownerId: assigneeIds[0]!,
+          },
+        ],
+      ]);
+      startCursorPoll();
+    } else if (followUpRun) {
+      cursorOwners[agentId!] = cursorOwners[agentId!] ?? assigneeIds[0]!;
     }
 
     batch(() => {
@@ -608,7 +640,7 @@ export function createRoom(options: RoomOptions = {}) {
         agentId: linkedId,
         body: task.title,
       });
-      if (task.status === "up_next" || launchNew) {
+      if (taskNow.status === "up_next" || launchNew) {
         ctx.setStatus(taskId, "in_progress", actorId, launchNew ? "Started a Grok Build agent." : "Sent the task to Grok Build.");
       }
       if (launchNew) {
@@ -618,9 +650,12 @@ export function createRoom(options: RoomOptions = {}) {
           taskId,
           `Grok Build agent ${linkedName} started${linkedUrl ? `: ${linkedUrl}` : "."}`,
         );
+      } else if (followUpRun) {
+        publishUpdate(actorId, agentId, taskId, `Grok Build run ${followUpRun.id} started (${followUpRun.status}).`);
       }
     });
-    void syncCursor();
+    // Do not sync immediately — an in-flight list poll can wipe a brand-new agent
+    // before Cursor's list endpoint includes it. The regular poll retains owned agents.
     return { ok: true };
   }
 
@@ -1171,6 +1206,7 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   async function syncCursor(): Promise<void> {
+    const epoch = ++syncEpoch;
     if (!hasCursorSources()) {
       liveAgents = [];
       for (const key of Object.keys(cursorSpend)) delete cursorSpend[key];
@@ -1201,14 +1237,15 @@ export function createRoom(options: RoomOptions = {}) {
         errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
       }
     }
+    if (epoch !== syncEpoch) return;
     const previous = liveAgents;
     liveAgents = mergeLiveAgents(batches);
-    // Keep agents we just launched (or still have on an open task) until Cursor lists them.
-    const retained = previous.filter(
-      (agent) =>
-        !liveAgents.some((item) => item.id === agent.id) &&
-        state.tasks.some((task) => task.agentId === agent.id && task.status !== "done"),
-    );
+    // Keep agents we launched or claimed until Cursor's list endpoint includes them.
+    const retained = previous.filter((agent) => {
+      if (liveAgents.some((item) => item.id === agent.id)) return false;
+      if (cursorOwners[agent.id]) return true;
+      return state.tasks.some((task) => task.agentId === agent.id && task.status !== "done");
+    });
     if (retained.length > 0) liveAgents = mergeLiveAgents([liveAgents, retained]);
     await refreshCursorUsage([
       ...usageBatches,
@@ -1218,6 +1255,7 @@ export function createRoom(options: RoomOptions = {}) {
         return client ? { client, agents: [agent] } : null;
       }).filter((item): item is { client: CursorClient; agents: LiveCursorAgent[] } => Boolean(item)),
     ]);
+    if (epoch !== syncEpoch) return;
     cursorLastError = errors.length > 0 ? errors.join(" · ") : null;
     cursorLastSyncedAt = now();
     emit();
@@ -1296,6 +1334,9 @@ export function createRoom(options: RoomOptions = {}) {
     subscribe(listener: (snapshot: Snapshot) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    setBoardRefresh(fn: (() => Promise<void>) | null) {
+      boardRefresh = fn;
     },
     handle,
     leave,

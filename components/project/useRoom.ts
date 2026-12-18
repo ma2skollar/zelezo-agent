@@ -16,6 +16,9 @@ export function useRoom(seat: string | null) {
       setError("Reconnecting to the room.");
       return;
     }
+    // Clear stale errors when the user takes a new action (not on every snapshot —
+    // sync polls were wiping Grok Build launch failures before anyone could read them).
+    if (message.type !== "join") setError(null);
     socket.send(JSON.stringify(message));
   }, []);
 
@@ -45,7 +48,6 @@ export function useRoom(seat: string | null) {
         }
         if (message.type === "snapshot") {
           setSnapshot(message.room);
-          setError(null);
         } else {
           setError(message.message);
         }

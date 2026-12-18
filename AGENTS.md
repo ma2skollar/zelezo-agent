@@ -24,7 +24,7 @@ This is a Next.js App Router workspace for a team and its agents. Read `node_mod
 - Keep routes in the App Router. The shared room lives at `app/(workspace)/workspace/[projectId]/page.tsx`.
 - Keep agent prompts, tools, and streaming in `lib/agents.ts` and `app/api/agents/*/route.ts`. Do not call models from client components.
 - Client chat uses `useChat` from `@ai-sdk/react` with `DefaultChatTransport`.
-- Model ids are Vercel AI Gateway strings, such as `openai/gpt-4o` and `anthropic/claude-sonnet-4`.
+- Agents call Grok through `@ai-sdk/xai` and `XAI_API_KEY`. The model id lives in `lib/agents.ts` (`grok-4.7`). Do not route model calls through the Vercel AI Gateway.
 - Style with Tailwind CSS. Share small controls through `components/ui`.
 - Do not commit secrets. `.env.local` stays untracked. Document new variables in `.env.example`.
 

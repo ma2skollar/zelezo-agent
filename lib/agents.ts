@@ -1,3 +1,4 @@
+import { xai } from "@ai-sdk/xai";
 import {
   convertToModelMessages,
   createUIMessageStreamResponse,
@@ -10,9 +11,7 @@ import {
 import { z } from "zod";
 import type { AgentId } from "@/types";
 
-const planModel = "anthropic/claude-sonnet-4";
-const buildModel = "openai/gpt-4o";
-const reviewModel = "anthropic/claude-sonnet-4";
+const grok = xai("grok-4.7");
 
 const proposeTask = tool({
   description:
@@ -48,7 +47,7 @@ const flagIssue = tool({
 
 const agents = {
   plan: {
-    model: planModel,
+    model: grok,
     instructions: `You are the planning agent in zelezo, a shared room where a team and its agents shape one client project.
 
 Turn the conversation into a plan a person can run:
@@ -60,7 +59,7 @@ Turn the conversation into a plan a person can run:
     tools: { proposeTask },
   },
   build: {
-    model: buildModel,
+    model: grok,
     instructions: `You are the coding agent in zelezo. Write the next change the plan already agreed to.
 
 - Prefer a small, reviewable edit over a rewrite.
@@ -71,7 +70,7 @@ Turn the conversation into a plan a person can run:
     tools: { suggestChange },
   },
   review: {
-    model: reviewModel,
+    model: grok,
     instructions: `You are the review agent in zelezo. Read a proposed change the way the person who ships it should.
 
 - Judge it against the plan, not against an imagined product.
@@ -88,11 +87,11 @@ export type ChatRequest = {
 };
 
 export async function readChatRequest(req: Request): Promise<ChatRequest | Response> {
-  if (!process.env.AI_GATEWAY_API_KEY) {
+  if (!process.env.XAI_API_KEY) {
     return Response.json(
       {
         error:
-          "AI_GATEWAY_API_KEY is not set. Add it to .env.local for local agent chat. On Vercel, OIDC is used when this variable is unset.",
+          "XAI_API_KEY is not set. Add your xAI API key to .env.local to chat with Grok.",
       },
       { status: 503 },
     );

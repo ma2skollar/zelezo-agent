@@ -119,6 +119,17 @@ export function agentLeaves(
   return leaves;
 }
 
+/** Session ids whose model transcript belongs on this agent tile. */
+export function sessionIdsForLeaf(leaf: AgentLeaf, taskId: string, sessions: AgentSession[]): string[] {
+  if (leaf.kind === "session") return [leaf.session.id];
+  const ids: string[] = [];
+  for (const session of sessions) {
+    if (session.taskId !== taskId || session.agentId !== leaf.id || ids.includes(session.id)) continue;
+    ids.push(session.id);
+  }
+  return ids;
+}
+
 export function leafSignal(leaf: AgentLeaf, taskId: string, sessions: AgentSession[], questions: Question[]): WorkSignal {
   const related =
     leaf.kind === "live"

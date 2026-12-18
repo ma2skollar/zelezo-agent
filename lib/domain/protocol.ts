@@ -15,7 +15,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     taskId: z.string().trim().min(1).max(80),
     assigneeId: z.string().trim().min(1).max(40),
     assigneeIds: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-    agentId: z.string().trim().min(1).max(40).nullable(),
+    agentId: z.string().trim().min(1).max(80).nullable(),
   }),
   z.object({
     type: z.literal("answer"),
@@ -56,6 +56,20 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("disconnect_cursor"),
+  }),
+  z.object({
+    type: z.literal("create_from_email"),
+    emailId: z.string().trim().min(1).max(80),
+  }),
+  z.object({
+    type: z.literal("link_email"),
+    emailId: z.string().trim().min(1).max(80),
+    taskId: z.string().trim().min(1).max(80),
+  }),
+  z.object({
+    type: z.literal("triage_email"),
+    emailId: z.string().trim().min(1).max(80),
+    triage: z.enum(["feedback", "bug", "change", "question", "fyi"]),
   }),
 ]);
 

@@ -38,6 +38,10 @@ export function describeEvent(event: RoomEvent, state: RoomState | Snapshot): st
       return `${actor} finished a session on ${title || "a task"}.`;
     case "credential_set":
       return `${actor} saved a model key. ${event.body}`;
+    case "email_linked":
+      return `${actor} linked mail “${event.body}” to ${title || "a task"}.`;
+    case "email_triaged":
+      return `${actor} labeled mail “${event.body}” as ${event.triage ?? "triage"}.`;
     default: {
       const unreachable: never = event.type;
       return unreachable;

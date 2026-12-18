@@ -8,6 +8,10 @@ function send(socket: WebSocket, message: ServerMessage): void {
 }
 
 function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSocket.RawData): void {
+  void onMessageAsync(room, socket, socketId, data);
+}
+
+async function onMessageAsync(room: Room, socket: WebSocket, socketId: string, data: WebSocket.RawData): Promise<void> {
   const raw = data.toString();
   if (raw.length > 20_000) {
     send(socket, { type: "error", message: "That message is too long." });
@@ -25,7 +29,7 @@ function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSoc
     send(socket, { type: "error", message: "Unreadable message." });
     return;
   }
-  const result = room.handle(socketId, message.data);
+  const result = await room.handle(socketId, message.data);
   if (!result.ok) send(socket, { type: "error", message: result.message });
 }
 

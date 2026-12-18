@@ -7,3 +7,7 @@ export function formatWhen(iso: string): string {
     timeZone: "Europe/Berlin",
   }).format(date);
 }
+
+export function formatTokens(value: number): string {
+  return new Intl.NumberFormat("en-GB").format(Math.max(0, Math.round(value)));
+}

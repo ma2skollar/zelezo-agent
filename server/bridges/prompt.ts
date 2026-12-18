@@ -16,3 +16,17 @@ Return JSON only, with no markdown:
 
 Ask a question only when a person must decide. Otherwise question is null.`;
 }
+
+/** Prompt sent to a live Grok Build / Cursor Cloud agent when a board task is assigned. */
+export function cloudPromptFor(task: Task, projectName: string, request: string): string {
+  const brief = request.trim() || projectName;
+  return `You are a coding agent for the shared project room "${projectName}".
+
+Client request:
+${brief}
+
+Your assigned task:
+${task.title}
+
+Do the work. Post clear progress. Ask a teammate only when a human decision is required. Do not invent client facts.`;
+}

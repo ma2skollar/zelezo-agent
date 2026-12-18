@@ -43,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
   const saved = room.connectCursor(actor.personId, apiKey);
   if (!saved.ok) return Response.json({ error: saved.message }, { status: 400 });
   await room.flushed();
-  const status = await room.cursorKeyStatus(actor.personId);
+  const status = await room.loadAccountCursorKey(actor.personId);
   return Response.json({ ok: true, ...statusBody(status) });
 }
 
@@ -55,5 +55,6 @@ export async function DELETE(request: Request): Promise<Response> {
   const cleared = room.disconnectCursor(actor.personId);
   if (!cleared.ok) return Response.json({ error: cleared.message }, { status: 400 });
   await room.flushed();
-  return Response.json({ ok: true, state: "missing", detail: null });
+  const status = await room.loadAccountCursorKey(actor.personId);
+  return Response.json({ ok: true, ...statusBody(status) });
 }

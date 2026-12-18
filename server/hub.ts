@@ -65,6 +65,7 @@ async function openSlot(): Promise<Slot> {
 
   const config = shareConfig();
   const room = await bootRoom(process.env, { autostart: !config });
+  room.watchCursor();
   const created: Slot = { room, link: null };
   root[KEY] = created;
 

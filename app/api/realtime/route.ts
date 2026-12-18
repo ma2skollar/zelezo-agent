@@ -15,6 +15,12 @@ export async function GET(request: Request) {
   }
   const personId = session.personId;
   return upgradeWebSocket((socket) => {
-    bindRoomSocket(room, socket, { personId, beforeOpen: beforeRoomCommand });
+    bindRoomSocket(room, socket, {
+      personId,
+      beforeOpen: async () => {
+        await beforeRoomCommand();
+        await room.loadAccountCursorKey(personId);
+      },
+    });
   });
 }

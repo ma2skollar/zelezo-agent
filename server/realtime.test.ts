@@ -11,6 +11,7 @@ import type { Snapshot } from "../lib/domain/types.ts";
 import { attachRealtime } from "./realtime.ts";
 import { bindRoomSocket } from "./socket.ts";
 import { createRoom } from "./room.ts";
+import { createMemoryStore } from "./store.ts";
 
 const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 
@@ -120,6 +121,59 @@ test("the Vercel upgrade hands the same room protocol to the browser", async () 
     sara.close();
     if (previous === undefined) delete (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT];
     else (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT] = previous;
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test("opening the room loads that account's Cursor key from the store", async () => {
+  const store = createMemoryStore();
+  const secret = "test-secret-key-32bytes-minimum";
+  const writer = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+  assert.equal(writer.connectCursor(userId.sara, "sara-socket-key").ok, true);
+  await writer.flushed();
+  const room = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+  assert.equal(room.snapshot().liveAgents.length, 0);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("/v1/agents?") && !String(input).includes("/runs/")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-socket-1",
+              name: "Socket agent",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-socket-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const server = createServer();
+  const realtime = attachRealtime(server, room, { open: async () => ({ personId: userId.sara }) });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const sara = new WebSocket(`ws://127.0.0.1:${port}/api/realtime`);
+  const loadedPromise = waitFor(sara, (snapshot) => snapshot.liveAgents.some((agent) => agent.id === "bc-socket-1"));
+  await new Promise<void>((resolve, reject) => {
+    sara.once("open", () => resolve());
+    sara.once("error", reject);
+  });
+  try {
+    const loaded = await loadedPromise;
+    assert.equal(loaded.liveAgents.some((agent) => agent.id === "bc-socket-1" && agent.ownerId === userId.sara), true);
+    assert.equal(loaded.cursorSync.keys.find((item) => item.personId === userId.sara)?.state, "healthy");
+    assert.equal(loaded.cursorSync.connectedPersonIds.includes(userId.sara), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+    sara.close();
+    await realtime.close();
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });

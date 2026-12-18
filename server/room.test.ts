@@ -118,6 +118,68 @@ test("a Cursor key stored on the user is loaded and checked", async () => {
   }
 });
 
+test("signing in loads the Cursor key from the user document for the whole session", async () => {
+  const store = createMemoryStore();
+  const secret = "test-secret-key-32bytes-minimum";
+  const writer = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+  writer.ensurePerson({ id: userId.sara, name: "Sara", role: "developer", email: null, memberships: [] });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers as { authorization?: string } | undefined;
+    const decoded = Buffer.from(String(headers?.authorization ?? "").replace(/^Basic\s+/i, ""), "base64").toString("utf8");
+    const key = decoded.split(":")[0] ?? "";
+    const agentId = key === "sara-key-2" ? "bc-rewritten" : "bc-session-1";
+    if (String(input).includes("/v1/agents?") && !String(input).includes("/runs/")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: agentId,
+              name: "Session agent",
+              status: "ACTIVE",
+              url: `https://cursor.com/agents/${agentId}`,
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    assert.equal(writer.connectCursor(userId.sara, "sara-key").ok, true);
+    await writer.flushed();
+    const session = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+    assert.equal(session.snapshot().cursorSync.connectedPersonIds.includes(userId.sara), false);
+    assert.equal(session.snapshot().liveAgents.length, 0);
+
+    const loaded = await session.loadAccountCursorKey(userId.sara);
+    assert.equal(loaded.state, "healthy");
+    const mine = viewFor(session.snapshot(), userId.sara);
+    assert.equal(mine.cursorSync.keys.find((item) => item.personId === userId.sara)?.state, "healthy");
+    assert.equal(mine.liveAgents.some((agent) => agent.id === "bc-session-1" && agent.ownerId === userId.sara), true);
+
+    assert.equal(writer.connectCursor(userId.sara, "sara-key-2").ok, true);
+    await writer.flushed();
+    assert.equal(session.snapshot().liveAgents.some((agent) => agent.id === "bc-session-1"), true);
+    const rewritten = await session.loadAccountCursorKey(userId.sara);
+    assert.equal(rewritten.state, "healthy");
+    assert.equal(session.snapshot().liveAgents.some((agent) => agent.id === "bc-rewritten" && agent.ownerId === userId.sara), true);
+    assert.equal(session.snapshot().liveAgents.some((agent) => agent.id === "bc-session-1"), false);
+
+    assert.equal(writer.disconnectCursor(userId.sara).ok, true);
+    await writer.flushed();
+    const cleared = await session.loadAccountCursorKey(userId.sara);
+    assert.equal(cleared.state, "missing");
+    assert.equal(session.snapshot().liveAgents.some((agent) => agent.ownerId === userId.sara), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("the PM can add a task without a demo agent", () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
   room.handle("lena-laptop", { type: "join", personId: userId.lena });

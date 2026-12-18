@@ -55,9 +55,17 @@ export type CursorMessage = {
   text: string;
 };
 
+export type CreateCursorAgentInput = {
+  prompt: string;
+  name?: string;
+  repositoryUrl?: string | null;
+  startingRef?: string | null;
+};
+
 export type CursorClient = {
   listAgents: (limit?: number) => Promise<CursorAgentListItem[]>;
   getRun: (agentId: string, runId: string) => Promise<CursorRun | null>;
+  createAgent: (input: CreateCursorAgentInput) => Promise<{ agent: CursorAgentListItem; run: CursorRun | null }>;
   /** Follow-up (`steer` false) or steer into the active run (`steer` true). */
   sendRun: (agentId: string, text: string, steer: boolean) => Promise<{ delivery: string }>;
   /** Full user and assistant history. v1 has no transcript route, so this reads `/v0/agents/{id}/conversation`. */
@@ -66,6 +74,39 @@ export type CursorClient = {
 
 function authHeader(apiKey: string): string {
   return `Basic ${Buffer.from(`${apiKey}:`, "utf8").toString("base64")}`;
+}
+
+/** Turn a Cursor error body into a sentence the room can show as an alert. */
+export function cursorApiError(status: number, body: string): Error {
+  let code = "";
+  let message = body.replace(/\s+/g, " ").trim().slice(0, 240);
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: string; message?: string }; message?: string };
+    if (typeof parsed.error?.code === "string") code = parsed.error.code;
+    if (typeof parsed.error?.message === "string") message = parsed.error.message;
+    else if (typeof parsed.message === "string") message = parsed.message;
+  } catch {
+    // Body was not JSON.
+  }
+  if (code === "usage_limit_exceeded") {
+    return new Error(
+      "Cursor blocked the launch: prepaid balance is used up. Add funds or enable auto top-up, then try again.",
+    );
+  }
+  const detail = message.replace(/\s+/g, " ").trim();
+  return new Error(code ? `Cursor API ${status} (${code}): ${detail}` : `Cursor API ${status}: ${detail}`);
+}
+
+function asAgent(raw: Record<string, unknown>): CursorAgentListItem {
+  return {
+    id: String(raw.id ?? ""),
+    name: String(raw.name ?? "Agent"),
+    status: String(raw.status ?? "ACTIVE"),
+    url: String(raw.url ?? ""),
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    updatedAt: String(raw.updatedAt ?? new Date().toISOString()),
+    latestRunId: typeof raw.latestRunId === "string" ? raw.latestRunId : null,
+  };
 }
 
 export function createCursorClient(
@@ -85,7 +126,7 @@ export function createCursorClient(
     });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      throw new Error(`Cursor API ${response.status}: ${body.slice(0, 200) || response.statusText}`);
+      throw cursorApiError(response.status, body || response.statusText);
     }
     return (await response.json()) as T;
   }
@@ -103,6 +144,35 @@ export function createCursorClient(
       } catch {
         return null;
       }
+    },
+    async createAgent(input) {
+      const body: Record<string, unknown> = { prompt: { text: input.prompt } };
+      if (input.name?.trim()) body.name = input.name.trim().slice(0, 100);
+      if (input.repositoryUrl?.trim()) {
+        body.repos = [
+          {
+            url: input.repositoryUrl.trim(),
+            ...(input.startingRef?.trim() ? { startingRef: input.startingRef.trim() } : {}),
+          },
+        ];
+      }
+      const data = await request<Record<string, unknown>>("/v1/agents", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const agentRaw = data.agent && typeof data.agent === "object" ? (data.agent as Record<string, unknown>) : data;
+      const agent = asAgent(agentRaw);
+      const runRaw = data.run && typeof data.run === "object" ? (data.run as Record<string, unknown>) : null;
+      const run = runRaw
+        ? {
+            id: String(runRaw.id ?? ""),
+            agentId: String(runRaw.agentId ?? agent.id),
+            status: String(runRaw.status ?? "CREATING"),
+            createdAt: String(runRaw.createdAt ?? new Date().toISOString()),
+            updatedAt: String(runRaw.updatedAt ?? new Date().toISOString()),
+          }
+        : null;
+      return { agent, run };
     },
     async sendRun(agentId, text, steer) {
       const payload = steer ? { prompt: { text }, delivery: "steer" } : { prompt: { text } };

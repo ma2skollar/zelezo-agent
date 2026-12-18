@@ -3,7 +3,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { roleLabel } from "@/lib/domain/catalog";
-import { peopleNames } from "@/lib/domain/lookup";
+import { isLaunchFailure } from "@/lib/domain/dispatch";
+import { NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel } from "@/lib/domain/status";
 import type { CredentialView, RoomEvent, Snapshot, Task, TaskStatus, Turn } from "@/lib/domain/types";
 import { agentLeaves, agentLogLines, leafSignal, peopleIdsOnTask, personSignal, taskSignal, type AgentLogLine, type WorkSignal } from "@/lib/domain/work";
@@ -130,6 +131,7 @@ export function TaskCanvas({
   onCreate,
   onAssign,
   onStart,
+  roomError,
   onAnswer,
   onInstruct,
   canAnswer,
@@ -141,6 +143,7 @@ export function TaskCanvas({
   credentials: CredentialView[];
   onCreate: (title: string) => void;
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
+  roomError?: string | null;
   onStart: (taskId: string, credentialId: string, model?: string) => void;
   onAnswer: (questionId: string, text: string) => void;
   onInstruct: (agentId: string, taskId: string, text: string) => void;
@@ -307,6 +310,7 @@ export function TaskCanvas({
           turns={turns[openTask.id] ?? []}
           canAct={canAct}
           onAssign={onAssign}
+          roomError={roomError}
           onOpen={(personId) => setDepth({ level: "agents", taskId: openTask.id, personId })}
         />
       ) : null}
@@ -349,6 +353,7 @@ function PeopleLevel({
   canAct,
   onAssign,
   onOpen,
+  roomError,
 }: {
   room: Snapshot;
   task: Task;
@@ -356,6 +361,7 @@ function PeopleLevel({
   canAct: boolean;
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
   onOpen: (personId: string) => void;
+  roomError?: string | null;
 }) {
   const ids = peopleIdsOnTask(task, room.sessions);
   const people = ids.flatMap((id) => {
@@ -365,7 +371,7 @@ function PeopleLevel({
 
   return (
     <div className="flex flex-col gap-6">
-      <AssignRow room={room} task={task} canAct={canAct} onAssign={onAssign} />
+          <AssignRow room={room} task={task} canAct={canAct} onAssign={onAssign} roomError={roomError} />
       {people.length === 0 ? <p className="text-sm text-muted">Nobody is assigned yet.</p> : null}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {people.map((person) => {
@@ -394,26 +400,57 @@ function AssignRow({
   task,
   canAct,
   onAssign,
+  roomError,
 }: {
   room: Snapshot;
   task: Task;
   canAct: boolean;
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
+  roomError?: string | null;
 }) {
   const [assigneeId, setAssigneeId] = useState(task.assigneeId ?? room.people[0]?.id ?? "");
   const [alsoId, setAlsoId] = useState("");
   const [agentId, setAgentId] = useState(task.agentId ?? "");
+  const [pending, setPending] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const keyReady = room.cursorSync.configured;
+  const launching = agentId === NEW_CURSOR_AGENT;
+  const sending = Boolean(agentId && agentId !== NEW_CURSOR_AGENT);
+  const failure = [...room.events].reverse().find((event) => event.taskId === task.id && event.type === "agent_update" && isLaunchFailure(event.body));
+  const label = pending ? (launching ? "Launching…" : sending ? "Sending…" : "Assigning…") : launching ? "Launch" : sending ? "Send" : "Assign";
+
+  useEffect(() => {
+    if (!pending) return;
+    if (roomError) {
+      setPending(false);
+      setNote(roomError);
+      return;
+    }
+    if (launching && task.agentId && task.agentId !== NEW_CURSOR_AGENT) setPending(false);
+    else if (sending && task.agentId === agentId) setPending(false);
+    else if (!launching && !sending && task.assigneeId === assigneeId) setPending(false);
+  }, [pending, roomError, task.agentId, task.assigneeId, launching, sending, agentId, assigneeId]);
 
   return (
     <form
-      className="grid gap-2 rounded-3xl border border-line bg-card p-4 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,1fr)_minmax(0,1.3fr)_auto] sm:items-center"
+      className="flex flex-col gap-2 rounded-3xl border border-line bg-card p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!canAct || !assigneeId) return;
+        if (!canAct || !assigneeId) {
+          setNote("Pick a seat and wait until the room is live.");
+          return;
+        }
+        if ((launching || sending) && !keyReady) {
+          setNote("Connect a Cursor API key before launching or sending to Grok Build.");
+          return;
+        }
         const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];
+        setPending(true);
+        setNote(launching ? "Launching a new Grok Build agent…" : sending ? "Sending the task to Grok Build…" : null);
         onAssign(task.id, assigneeId, agentId || null, assigneeIds);
       }}
     >
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(11rem,1fr)_minmax(0,1.3fr)_auto] sm:items-center">
       <label className="sr-only" htmlFor={`person-${task.id}`}>
         Developer
       </label>
@@ -440,17 +477,29 @@ function AssignRow({
       <label className="sr-only" htmlFor={`agent-${task.id}`}>
         Agent
       </label>
-      <select id={`agent-${task.id}`} value={agentId} onChange={(event) => setAgentId(event.target.value)} className={cn(field, "w-full")}>
+      <select id={`agent-${task.id}`} value={agentId} onChange={(event) => { setAgentId(event.target.value); setNote(null); }} className={cn(field, "w-full")}>
         <option value="">No agent</option>
+        <option value={NEW_CURSOR_AGENT}>New Grok Build agent</option>
         {room.liveAgents.map((agent) => (
           <option key={agent.id} value={agent.id}>
             {agent.name}
           </option>
         ))}
       </select>
-      <Button type="submit" variant="secondary" disabled={!canAct || !assigneeId}>
-        Assign
+      <Button type="submit" variant="secondary" disabled={!canAct || !assigneeId || pending}>
+        {label}
       </Button>
+      </div>
+      {note && note !== failure?.body ? (
+        <p role={isLaunchFailure(note) || note === roomError ? "alert" : "status"} className={cn("text-sm", isLaunchFailure(note) || note === roomError ? "text-copper" : "text-muted")}>
+          {note}
+        </p>
+      ) : null}
+      {failure ? (
+        <p role="alert" className="text-sm text-copper">
+          {failure.body}
+        </p>
+      ) : null}
     </form>
   );
 }

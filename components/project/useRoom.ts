@@ -16,6 +16,7 @@ export function useRoom(seat: string | null) {
       setError("Reconnecting to the room.");
       return;
     }
+    if (message.type !== "join") setError(null);
     socket.send(JSON.stringify(message));
   }, []);
 
@@ -45,7 +46,6 @@ export function useRoom(seat: string | null) {
         }
         if (message.type === "snapshot") {
           setSnapshot(message.room);
-          setError(null);
         } else {
           setError(message.message);
         }

@@ -124,7 +124,7 @@ test("assigning a Cursor agent requires it in the live pull", async () => {
     });
     assert.equal(missing.ok, false);
 
-    const linked = room.handle("sara-laptop", {
+    const linked = await room.handle("sara-laptop", {
       type: "assign",
       taskId: taskId.replyDrafts,
       assigneeId: userId.sara,
@@ -132,6 +132,37 @@ test("assigning a Cursor agent requires it in the live pull", async () => {
     });
     assert.equal(linked.ok, true);
     assert.equal(room.snapshot().tasks.find((task) => task.id === taskId.replyDrafts)?.agentId, "bc-sara-1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a Cursor usage limit is shown as an error and does not link an agent", async () => {
+  const room = createRoom({ autostart: false, env: {}, cursorClient: null, cursorPollMs: 60_000 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return new Response(
+        JSON.stringify({ error: { code: "usage_limit_exceeded", message: "Your prepaid balance is used up." } }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    room.handle("sara-laptop", { type: "join", personId: userId.sara });
+    room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
+    const launched = await room.handle("sara-laptop", {
+      type: "assign",
+      taskId: taskId.replyDrafts,
+      assigneeId: userId.sara,
+      agentId: "__new__",
+    });
+    assert.equal(launched.ok, false);
+    if (!launched.ok) assert.match(launched.message, /prepaid balance is used up/i);
+    const update = room.snapshot().events.find((event) => event.taskId === taskId.replyDrafts && event.type === "agent_update");
+    assert.match(update?.body ?? "", /prepaid balance is used up/i);
+    assert.equal(room.snapshot().tasks.find((task) => task.id === taskId.replyDrafts)?.agentId, null);
   } finally {
     globalThis.fetch = originalFetch;
   }

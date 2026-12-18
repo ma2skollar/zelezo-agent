@@ -80,6 +80,12 @@ export interface RoomStore {
   savePeople(people: Person[]): Promise<void>;
   loadPeople(): Promise<Person[]>;
   loadQuestions(): Promise<PendingQuestion[]>;
+  /** Sealed Cursor API keys, one per person. The plaintext never leaves the server process. */
+  loadCursorKeys(): Promise<Array<{ personId: string } & SealedSecret>>;
+  saveCursorKey(personId: string, sealed: SealedSecret | null): Promise<void>;
+  /** Cursor agent id to the user who claimed it. */
+  loadCursorClaims(): Promise<Record<string, string>>;
+  saveCursorClaims(owners: Record<string, string>): Promise<void>;
 }
 
 export { createMemoryStore } from "./documents.ts";

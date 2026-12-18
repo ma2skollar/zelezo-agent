@@ -68,6 +68,8 @@ type RoomOptions = {
   sessions?: AgentSession[];
   credentials?: StoredCredential[];
   tokens?: StoredToken[];
+  cursorKeys?: Array<{ personId: string; apiKey: string }>;
+  cursorClaims?: Record<string, string>;
   secret?: string;
   cursorClient?: CursorClient | null;
   cursorPollMs?: number;
@@ -124,14 +126,14 @@ export function createRoom(options: RoomOptions = {}) {
         ? createCursorClient(sharedApiKey)
         : null
       : options.cursorClient;
-  /** Per-developer Cursor API keys — never included in snapshots or board sync. */
-  const personCursorKeys = new Map<string, string>();
+  /** Per-developer Cursor API keys. Plaintext stays in this process; the sealed copy is on the user document. */
+  const personCursorKeys = new Map<string, string>((options.cursorKeys ?? []).map((item) => [item.personId, item.apiKey]));
   const base = options.initial ?? (options.replay ? emptyRoom() : initialRoom());
   let state = options.replay?.length ? options.replay.reduce(reduce, base) : structuredClone(base);
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
   const remoteSeen: Record<string, number> = {};
-  const cursorOwners: Record<string, string> = {};
+  const cursorOwners: Record<string, string> = { ...(options.cursorClaims ?? {}) };
   let liveAgents: LiveCursorAgent[] = [];
   let cursorBudgets: CursorAccountBudget[] = [];
   let cursorUsageAt: string | null = null;
@@ -873,6 +875,7 @@ export function createRoom(options: RoomOptions = {}) {
         return { ok: false, message: "Only the project manager can unclaim that agent." };
       }
       delete cursorOwners[cursorAgentId];
+      persistClaims();
       emit();
       return { ok: true };
     }
@@ -886,8 +889,13 @@ export function createRoom(options: RoomOptions = {}) {
       return { ok: false, message: "You cannot claim agents." };
     }
     cursorOwners[cursorAgentId] = ownerId;
+    persistClaims();
     emit();
     return { ok: true };
+  }
+
+  function persistClaims(): void {
+    persist(() => store.saveCursorClaims({ ...cursorOwners }));
   }
 
   function startAgent(actorId: string, taskId: string, credentialId: string, model?: string): Result {
@@ -1002,6 +1010,7 @@ export function createRoom(options: RoomOptions = {}) {
       return { ok: false, message: "Unknown seat." };
     }
     personCursorKeys.set(actorId, apiKey);
+    persist(() => store.saveCursorKey(actorId, sealSecret(apiKey, secret)));
     emit();
     startCursorPoll();
     void syncCursor();
@@ -1012,6 +1021,7 @@ export function createRoom(options: RoomOptions = {}) {
     if (!personCursorKeys.delete(actorId)) {
       return { ok: false, message: "No Cursor key connected for this seat." };
     }
+    persist(() => store.saveCursorKey(actorId, null));
     emit();
     void syncCursor();
     return { ok: true };

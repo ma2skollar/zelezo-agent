@@ -27,11 +27,11 @@ npm start  # production, after the build
 
 The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), the board survives a restart. The database is three document collections, not a table per relation:
 
-- `users` — one document per person. `_id` is that person's UUID.
+- `users` — one document per person. `_id` is that person's UUID. The document holds the GitHub login, model keys, Cursor key, claimed Cursor agents, access tokens, and sign-in sessions.
 - `tasks` — one document per task. `_id` is that task's UUID. `assigneeIds` is the list of user UUIDs assigned to the task. Each assigned user has a `participants` entry, and that entry holds the LLM logs for that task and that user.
 - `projects` — the board itself, including the event log and any shared model keys.
 
-A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
+A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys and Cursor keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. The browser keeps only the sign-in cookie. API keys are sealed on the user document.
 
 GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person links Grok from **Account** by saving an xAI API key.
 

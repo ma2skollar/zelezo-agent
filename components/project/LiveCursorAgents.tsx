@@ -40,7 +40,8 @@ export function LiveCursorAgents({
   canAct: boolean;
   onClaim: (cursorAgentId: string, ownerId: string | null) => void;
 }) {
-  const connected = Boolean(seat && room.cursorSync.connectedPersonIds.includes(seat));
+  const key = room.cursorSync.keys.find((item) => item.personId === seat);
+  const connected = key?.state === "healthy" || key?.state === "invalid" || Boolean(seat && room.cursorSync.connectedPersonIds.includes(seat));
   const mine = room.liveAgents.filter((agent) => agent.ownerId === seat);
   const unclaimed = room.liveAgents.filter((agent) => !agent.ownerId);
   const others = room.liveAgents.filter((agent) => agent.ownerId && agent.ownerId !== seat);
@@ -54,17 +55,35 @@ export function LiveCursorAgents({
       </p>
 
       <div className="mt-3 rounded-2xl border border-line bg-paper px-4 py-3">
-        {connected ? (
+        {key?.state === "healthy" ? (
           <p className="text-sm">
-            {seated?.name}’s key is on the account. Agents from that key appear under <span className="font-medium">My agents</span>.
+            {seated?.name}’s key is saved and working. Agents from that key appear under <span className="font-medium">My agents</span>.
           </p>
+        ) : key?.state === "invalid" ? (
+          <p className="text-sm text-copper-deep" role="alert">
+            The saved Cursor key was rejected. {key.detail}{" "}
+            <Link href="/account" className="underline">
+              Replace it on Account
+            </Link>
+            .
+          </p>
+        ) : key?.state === "unreadable" ? (
+          <p className="text-sm text-copper-deep" role="alert">
+            {key.detail}{" "}
+            <Link href="/account" className="underline">
+              Save it again on Account
+            </Link>
+            .
+          </p>
+        ) : connected ? (
+          <p className="text-sm text-muted">Checking the Cursor key saved on this account.</p>
         ) : (
           <p className="text-sm text-muted">
-            No Cursor API key on this account yet.{" "}
+            No Cursor API key is saved on this account.{" "}
             <Link href="/account" className="text-copper-deep underline">
               Add it on Account
-            </Link>{" "}
-            and the agents from that key load here.
+            </Link>
+            .
           </p>
         )}
       </div>
@@ -80,7 +99,7 @@ export function LiveCursorAgents({
 
       <AgentGroup
         title={seat ? "My agents" : "Claimed agents"}
-        empty={connected ? "No agents on this Cursor account yet." : "Add a Cursor API key on Account to load agents here."}
+        empty={key?.state === "healthy" ? "No agents on this Cursor account yet." : "Add a working Cursor API key on Account to load agents here."}
         agents={mine}
         room={room}
         seated={seated}

@@ -294,7 +294,7 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
       return docs.flatMap((doc) => asArray(doc.questions).map((question) => ({ ...question, choices: [...asArray(question.choices)] })));
     },
     async loadCursorKeys() {
-      const docs = await users.find({ cursorKey: { $ne: null } }).toArray();
+      const docs = await users.find({ cursorKey: { $type: "object" } }).toArray();
       return docs.flatMap((user) => (user.cursorKey ? [{ personId: user._id, ...user.cursorKey }] : []));
     },
     async saveCursorKey(personId, sealed) {

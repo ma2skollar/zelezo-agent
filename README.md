@@ -33,13 +33,13 @@ The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the
 
 A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys and Cursor keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. The browser keeps only the sign-in cookie. API keys are sealed on the user document.
 
-GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person saves a Cursor API key for Grok Build on **Account**. An optional xAI model key is saved there too.
+GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person saves one Cursor API key on **Account**. The room reads that key from the user document and checks it with Cursor before the Agents tab uses it.
 
 ## What you can do
 
 1. Sign in as the platform admin and map a GitHub username to admin, project manager, or developer (for example `ma2skollar` as developer).
 2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
-3. Open **Account** and save a Cursor API key. That is the only place to add it. An xAI model key can be saved on the same page.
+3. Open **Account** and save a Cursor API key. That is the only key field. Cursor has to accept the key before it is saved.
 4. Open **Agents**. The room polls that Cursor key and lists its `bc-…` agents.
 5. Open **Budget** to see that Cursor account’s spend and limit in US dollars, including archived cloud agents. A project manager sees every connected account. A developer sees their own.
 

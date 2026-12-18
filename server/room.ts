@@ -9,6 +9,7 @@ import type {
   AgentSession,
   CredentialView,
   CursorAccountBudget,
+  CursorKeyStatus,
   LiveCursorAgent,
   Person,
   RoomEvent,
@@ -39,7 +40,7 @@ import {
   type CursorTokenUsage,
 } from "./cursor/client.ts";
 import { turnsFromMessages, type CapturedTool, type ChatMessage } from "./llm-proxy.ts";
-import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
+import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret, type SealedSecret } from "./secrets.ts";
 import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
 
 export type BoardRecord = {
@@ -128,6 +129,7 @@ export function createRoom(options: RoomOptions = {}) {
       : options.cursorClient;
   /** Per-developer Cursor API keys. Plaintext stays in this process; the sealed copy is on the user document. */
   const personCursorKeys = new Map<string, string>((options.cursorKeys ?? []).map((item) => [item.personId, item.apiKey]));
+  const keyHealth = new Map<string, Pick<CursorKeyStatus, "state" | "detail">>();
   const base = options.initial ?? (options.replay ? emptyRoom() : initialRoom());
   let state = options.replay?.length ? options.replay.reduce(reduce, base) : structuredClone(base);
   const activity = activityFrom(state);
@@ -194,6 +196,7 @@ export function createRoom(options: RoomOptions = {}) {
       cursorSync: {
         configured: hasCursorSources(),
         connectedPersonIds: [...personCursorKeys.keys()],
+        keys: [...keyHealth.entries()].map(([personId, status]) => ({ personId, ...status })),
         lastError: cursorLastError,
         lastSyncedAt: cursorLastSyncedAt,
       },
@@ -1005,6 +1008,67 @@ export function createRoom(options: RoomOptions = {}) {
     return role === "pm" || role === "admin";
   }
 
+  async function reloadCursorKeys(): Promise<void> {
+    await tail;
+    let sealed: Array<{ personId: string } & SealedSecret> = [];
+    try {
+      sealed = await store.loadCursorKeys();
+    } catch (error) {
+      console.error("Cursor keys could not be read.", error instanceof Error ? error.message : "unknown");
+      return;
+    }
+    const next = new Map<string, string>();
+    const unreadable = new Set<string>();
+    for (const item of sealed) {
+      try {
+        next.set(item.personId, openSecret(item, secret));
+      } catch {
+        unreadable.add(item.personId);
+      }
+    }
+    personCursorKeys.clear();
+    for (const [personId, apiKey] of next) personCursorKeys.set(personId, apiKey);
+    for (const personId of [...keyHealth.keys()]) {
+      if (!next.has(personId) && !unreadable.has(personId)) keyHealth.delete(personId);
+    }
+    for (const personId of unreadable) {
+      keyHealth.set(personId, { state: "unreadable", detail: "A Cursor key is saved, but it could not be opened." });
+    }
+  }
+
+  async function probeCursorKey(apiKey: string): Promise<string | null> {
+    try {
+      await createCursorClient(apiKey).listAgents(1);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error.message : "That Cursor key was rejected.";
+    }
+  }
+
+  async function checkCursorKey(apiKey: string): Promise<Result> {
+    const detail = await probeCursorKey(apiKey);
+    if (detail) return { ok: false, message: detail };
+    return { ok: true };
+  }
+
+  async function cursorKeyStatus(personId: string): Promise<CursorKeyStatus> {
+    await reloadCursorKeys();
+    const key = personCursorKeys.get(personId);
+    if (!key) {
+      const saved = keyHealth.get(personId);
+      if (saved?.state === "unreadable") return { personId, state: "unreadable", detail: saved.detail };
+      return { personId, state: "missing", detail: null };
+    }
+    const detail = await probeCursorKey(key);
+    const status: CursorKeyStatus = detail
+      ? { personId, state: "invalid", detail }
+      : { personId, state: "healthy", detail: null };
+    keyHealth.set(personId, status);
+    if (!detail) startCursorPoll();
+    emit();
+    return status;
+  }
+
   function connectCursor(actorId: string, apiKey: string): Result {
     if (!state.people.some((person) => person.id === actorId)) {
       return { ok: false, message: "Unknown seat." };
@@ -1018,7 +1082,9 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   function disconnectCursor(actorId: string): Result {
-    if (!personCursorKeys.delete(actorId)) {
+    const hadKey = personCursorKeys.delete(actorId);
+    const hadStatus = keyHealth.delete(actorId);
+    if (!hadKey && !hadStatus) {
       return { ok: false, message: "No Cursor key connected for this seat." };
     }
     persist(() => store.saveCursorKey(actorId, null));
@@ -1280,6 +1346,8 @@ export function createRoom(options: RoomOptions = {}) {
 
   async function syncCursor(): Promise<void> {
     const epoch = ++syncEpoch;
+    await reloadCursorKeys();
+    if (epoch !== syncEpoch) return;
     if (!hasCursorSources()) {
       liveAgents = [];
       cursorBudgets = [];
@@ -1298,9 +1366,12 @@ export function createRoom(options: RoomOptions = {}) {
         const batch = await pullLiveAgents(client, cursorOwners, personId);
         batches.push(batch);
         sources.push({ personId, client, liveAgentIds: batch.map((agent) => agent.id) });
+        keyHealth.set(personId, { state: "healthy", detail: null });
       } catch (error) {
         const who = state.people.find((person) => person.id === personId)?.name ?? personId;
-        errors.push(`${who}: ${error instanceof Error ? error.message : "sync failed"}`);
+        const detail = error instanceof Error ? error.message : "sync failed";
+        errors.push(`${who}: ${detail}`);
+        keyHealth.set(personId, { state: "invalid", detail });
       }
     }
     if (sharedCursorClient) {
@@ -1331,7 +1402,7 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   function startCursorPoll(): void {
-    if (cursorPollTimer || !hasCursorSources()) return;
+    if (cursorPollTimer) return;
     const ms = options.cursorPollMs ?? 8_000;
     void syncCursor();
     cursorPollTimer = setInterval(() => {
@@ -1439,6 +1510,8 @@ export function createRoom(options: RoomOptions = {}) {
     flushed: () => tail,
     connectCursor,
     disconnectCursor,
+    checkCursorKey,
+    cursorKeyStatus,
     saveCredential,
     revokeCredential,
     revokeToken,

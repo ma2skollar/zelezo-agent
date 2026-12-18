@@ -4,6 +4,7 @@ import { isUuid, taskId, userId } from "../lib/domain/ids.ts";
 import { viewFor } from "../lib/domain/view.ts";
 import { createBridges } from "./bridges/index.ts";
 import { createRoom } from "./room.ts";
+import { createMemoryStore } from "./store.ts";
 
 test("the only built-in bridge is the in-app SDK, not a demo agent", () => {
   const bridges = createBridges();
@@ -56,6 +57,62 @@ test("a Cursor key saved on the account loads that person's agents", async () =>
     assert.equal(room.snapshot().liveAgents.some((agent) => agent.id === "bc-account-1" && agent.ownerId === userId.sara), true);
     assert.equal(room.disconnectCursor(userId.sara).ok, true);
     assert.equal(room.snapshot().cursorSync.connectedPersonIds.includes(userId.sara), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a Cursor key stored on the user is loaded and checked", async () => {
+  const store = createMemoryStore();
+  const secret = "test-secret-key-32bytes-minimum";
+  const writer = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+  writer.ensurePerson({ id: userId.sara, name: "Sara", role: "developer", email: null, memberships: [] });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers as { authorization?: string } | undefined;
+    const decoded = Buffer.from(String(headers?.authorization ?? "").replace(/^Basic\s+/i, ""), "base64").toString("utf8");
+    const key = decoded.split(":")[0] ?? "";
+    if (key === "bad-key") return new Response(JSON.stringify({ error: { message: "Invalid User API Key" } }), { status: 401 });
+    if (String(input).includes("/v1/agents?") && !String(input).includes("/runs/")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-stored-1",
+              name: "Stored agent",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-stored-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const rejected = await writer.checkCursorKey("bad-key");
+    assert.equal(rejected.ok, false);
+    assert.equal((await store.loadCursorKeys()).length, 0);
+
+    assert.equal(writer.connectCursor(userId.sara, "sara-key").ok, true);
+    await writer.flushed();
+    const reader = createRoom({ autostart: false, env: {}, cursorClient: null, store, secret, cursorPollMs: 60_000 });
+    assert.equal(reader.snapshot().cursorSync.connectedPersonIds.includes(userId.sara), false);
+    const status = await reader.cursorKeyStatus(userId.sara);
+    assert.equal(status.state, "healthy");
+    assert.equal(reader.snapshot().cursorSync.keys.find((item) => item.personId === userId.sara)?.state, "healthy");
+    await reader.syncCursor();
+    assert.equal(reader.snapshot().liveAgents.some((agent) => agent.id === "bc-stored-1" && agent.ownerId === userId.sara), true);
+
+    assert.equal(writer.connectCursor(userId.sara, "bad-key").ok, true);
+    await writer.flushed();
+    const invalid = await reader.cursorKeyStatus(userId.sara);
+    assert.equal(invalid.state, "invalid");
+    assert.match(invalid.detail ?? "", /Invalid User API Key/);
   } finally {
     globalThis.fetch = originalFetch;
   }

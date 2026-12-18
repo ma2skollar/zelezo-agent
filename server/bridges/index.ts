@@ -1,9 +1,12 @@
+import { SdkBridge } from "./sdk.ts";
 import type { AgentBridge } from "./types.ts";
 
 /**
- * Demo agent bridges removed. Task assignment links Cursor `bc-…` agents from the live pull.
- * Kept as an empty registry so room start() stays stable.
+ * Live board agents are Cursor `bc-…` runs. They do not start a local model.
+ * SdkBridge is the in-app BYOK path (`start_agent`). External CLIs use MCP and the proxy.
  */
 export function createBridges(): Record<string, AgentBridge> {
-  return {};
+  return {
+    sdk: new SdkBridge("sdk"),
+  };
 }

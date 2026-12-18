@@ -6,6 +6,8 @@ import { canAssign, liveAgentName, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
 import type { CredentialView, LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
+import { QuestionList } from "./QuestionList";
+import { TranscriptPanel } from "./TranscriptPanel";
 
 const columnTone: Record<TaskStatus, string> = {
   up_next: "border-line",
@@ -23,6 +25,8 @@ export function TaskBoard({
   onAssign,
   credentials,
   onStart,
+  onAnswer,
+  canAnswer,
 }: {
   room: Snapshot;
   seat: string | null;
@@ -32,9 +36,14 @@ export function TaskBoard({
   onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
   credentials: CredentialView[];
   onStart: (taskId: string, credentialId: string, model?: string) => void;
+  onAnswer: (questionId: string, text: string) => void;
+  canAnswer: (questionPersonId: string) => boolean;
 }) {
   const [title, setTitle] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
   const seated = room.people.find((person) => person.id === seat);
+  const openTask = room.tasks.find((task) => task.id === openId) ?? null;
+  const openSessions = room.sessions.filter((session) => session.taskId === openId);
 
   return (
     <section aria-label="Task board" className="min-w-0">
@@ -91,6 +100,8 @@ export function TaskBoard({
                     credentials={credentials}
                     seat={seat}
                     onStart={onStart}
+                    open={openId === task.id}
+                    onOpen={() => setOpenId((current) => (current === task.id ? null : task.id))}
                   />
                 ))}
               </div>
@@ -98,6 +109,39 @@ export function TaskBoard({
           );
         })}
       </div>
+      {openTask ? (
+        <section aria-label={`${openTask.title} detail`} className="mt-4 rounded-[28px] border border-line bg-card p-4">
+          <h3 className="text-lg leading-7">{openTask.title}</h3>
+          <p className="mt-2 text-sm text-muted">
+            {peopleNames(
+              room.people,
+              openTask.assigneeIds.length > 0 ? openTask.assigneeIds : openTask.assigneeId ? [openTask.assigneeId] : [],
+            )}{" "}
+            · {liveAgentName(room.liveAgents, openTask.agentId)}
+          </p>
+          <ul className="mt-3 flex flex-col gap-2">
+            {openSessions.length === 0 ? <li className="text-sm text-muted">No live session on this task.</li> : null}
+            {openSessions.map((session) => (
+              <li key={session.id} className="text-sm">
+                {session.provider} · {session.model} · {session.status}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4">
+            <QuestionList
+              room={room}
+              seat={seat}
+              canAct={canAct}
+              canAnswer={canAnswer}
+              onAnswer={onAnswer}
+              taskId={openTask.id}
+            />
+          </div>
+          <div className="mt-4">
+            <TranscriptPanel room={room} seat={seat} taskId={openTask.id} embedded />
+          </div>
+        </section>
+      ) : null}
     </section>
   );
 }
@@ -113,6 +157,8 @@ function TaskCard({
   credentials,
   seat,
   onStart,
+  open,
+  onOpen,
 }: {
   room: Snapshot;
   liveAgents: LiveCursorAgent[];
@@ -124,6 +170,8 @@ function TaskCard({
   credentials: CredentialView[];
   seat: string | null;
   onStart: (taskId: string, credentialId: string, model?: string) => void;
+  open: boolean;
+  onOpen: () => void;
 }) {
   const defaultAssignee =
     seated?.role === "developer" ? seated.id : (task.assigneeId ?? room.people[0]?.id ?? "");
@@ -143,7 +191,11 @@ function TaskCard({
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
-      <h4 className="break-words font-medium leading-6">{task.title}</h4>
+      <h4 className="break-words font-medium leading-6">
+        <button type="button" onClick={onOpen} aria-expanded={open} className="text-left">
+          {task.title}
+        </button>
+      </h4>
       <p className="mt-2 break-words text-sm text-muted">
         {peopleNames(room.people, task.assigneeIds.length > 0 ? task.assigneeIds : task.assigneeId ? [task.assigneeId] : [])} ·{" "}
         {liveAgentName(liveAgents, task.agentId)}

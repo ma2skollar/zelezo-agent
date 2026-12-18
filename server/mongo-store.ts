@@ -28,7 +28,7 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
   }
   const db = globalCache.__zelezoMongo.client.db("zelezo");
   await Promise.all([
-    db.collection("roomEvents").createIndex({ projectId: 1, at: 1 }),
+    db.collection("roomEvents").createIndex({ projectId: 1, at: -1 }),
     db.collection("turns").createIndex({ taskId: 1, createdAt: 1 }),
     db.collection("turns").createIndex({ personId: 1, createdAt: -1 }),
     db.collection("turns").createIndex({ sessionId: 1, seq: 1 }, { unique: true }),
@@ -80,13 +80,24 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
       return turn;
     },
     async listTurns(filter) {
-      const query: Record<string, string> = {};
+      const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
+      const query: Record<string, unknown> = {};
       if (filter.taskId) query.taskId = filter.taskId;
       if (filter.personId) query.personId = filter.personId;
       if (filter.sessionId) query.sessionId = filter.sessionId;
-      const limit = filter.limit ?? 200;
-      const docs = await turns.find(query).sort({ createdAt: 1, seq: 1 }).limit(limit).toArray();
-      return docs.map((doc) => withoutId(doc)!);
+      if (filter.before) {
+        const cursor = await turns.findOne({ _id: filter.before });
+        if (cursor) {
+          query.$or = [
+            { createdAt: { $lt: cursor.createdAt } },
+            { createdAt: cursor.createdAt, seq: { $lt: cursor.seq } },
+          ];
+        }
+      }
+      const docs = await turns.find(query).sort({ createdAt: -1, seq: -1 }).limit(limit + 1).toArray();
+      const more = docs.length > limit;
+      const page = docs.slice(0, limit).reverse().map((doc) => withoutId(doc)!);
+      return { turns: page, nextCursor: more ? (page[0]?.id ?? null) : null };
     },
     async loadCredentials() {
       const docs = await credentials.find({}).toArray();
@@ -138,10 +149,5 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
 
 export async function openStore(env: { MONGODB_URI?: string; [key: string]: string | undefined }): Promise<RoomStore> {
   if (!env.MONGODB_URI) return createMemoryStore();
-  try {
-    return await createMongoStore(env.MONGODB_URI);
-  } catch (error) {
-    console.error("MongoDB unavailable, using the in-memory room.", error instanceof Error ? error.message : "unknown");
-    return createMemoryStore();
-  }
+  return await createMongoStore(env.MONGODB_URI);
 }

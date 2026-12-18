@@ -47,7 +47,9 @@ test("a second boot replays tasks, turns, and credentials from the store", async
   assert.equal(second.snapshot().credentials[0]?.label, "Desk");
   assert.equal(second.openCredential(second.snapshot().credentials[0]!.id), "sk-test");
   const turns = await second.listTurns({ taskId: task.id });
-  assert.equal(turns.some((turn) => turn.content === "Filed three bounce threads."), true);
+  assert.equal(turns.turns.some((turn) => turn.content === "Filed three bounce threads."), true);
+  const revoked = second.revokeToken("lena", second.mintToken("tom", "Laptop", ["read"]).id);
+  assert.equal(revoked.ok, true);
   const tasks = await store.loadTasks();
   assert.equal(tasks.some((item) => item.id === task.id), true);
 });

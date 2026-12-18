@@ -5,6 +5,8 @@ export function promptFor(task: Task, answer: string | null, projectName: string
   const brief = request.trim() || projectName;
   return `You are a coding agent the whole team can see in a shared project room. Speak in short sentences a teammate can read aloud. Do not invent client facts.
 
+Call post_update with one progress sentence. Call ask_team only when a person must decide, and give two or three choices.
+
 Project: ${projectName}. ${brief}
 Task: ${task.title}
 ${decision}

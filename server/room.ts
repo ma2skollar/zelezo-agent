@@ -23,9 +23,10 @@ import { completeWithGrok } from "./bridges/grok.ts";
 import { parseGrokReport } from "./bridges/parse.ts";
 import { promptFor } from "./bridges/prompt.ts";
 import { completeWithProvider } from "./bridges/providers.ts";
+import { runWithSdkTools } from "./bridges/sdk.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
 import { createCursorClient, mergeLiveAgents, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
-import type { ChatMessage } from "./llm-proxy.ts";
+import { turnsFromMessages, type CapturedTool, type ChatMessage } from "./llm-proxy.ts";
 import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
 import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
 
@@ -190,6 +191,7 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   function push(event: RoomEvent): void {
+    if (event.sessionId && !event.agentSessionId) event = { ...event, agentSessionId: event.sessionId };
     state = reduce(state, event);
     if ((event.type === "agent_update" || event.type === "question") && event.agentId && !event.agentId.startsWith("model:")) {
       activity[event.agentId] = event.body;
@@ -258,13 +260,24 @@ export function createRoom(options: RoomOptions = {}) {
       taskId: input.taskId,
       sessionId: session.id,
       body: `${providerLabel(input.provider)} · ${input.model}`,
+      payload: { source: input.source, provider: input.provider, model: input.model },
     });
     return session;
   }
 
   function logTurn(
     session: AgentSession,
-    input: { role: TurnRole; content: string; model?: string | null; inputTokens?: number | null; outputTokens?: number | null },
+    input: {
+      role: TurnRole;
+      content: string;
+      model?: string | null;
+      inputTokens?: number | null;
+      outputTokens?: number | null;
+      toolName?: string | null;
+      toolCallId?: string | null;
+      toolArgs?: unknown;
+      toolResult?: unknown;
+    },
   ): void {
     touchSession(session, {});
     persist(() =>
@@ -276,10 +289,10 @@ export function createRoom(options: RoomOptions = {}) {
           personId: session.personId,
           role: input.role,
           content: input.content,
-          toolName: null,
-          toolCallId: null,
-          toolArgs: null,
-          toolResult: null,
+          toolName: input.toolName ?? null,
+          toolCallId: input.toolCallId ?? null,
+          toolArgs: input.toolArgs ?? null,
+          toolResult: input.toolResult ?? null,
           model: input.model ?? session.model,
           inputTokens: input.inputTokens ?? null,
           outputTokens: input.outputTokens ?? null,
@@ -498,17 +511,7 @@ export function createRoom(options: RoomOptions = {}) {
     }
     const prompt = promptFor(task, answer, state.project.client, state.project.request);
     logTurn(session, { role: "user", content: prompt, model: session.model });
-    try {
-      const text =
-        session.provider === "xai"
-          ? await completeWithGrok(credential.apiKey, session.model, prompt)
-          : await completeWithProvider({
-              provider: session.provider,
-              apiKey: credential.apiKey,
-              model: session.model,
-              baseUrl: credential.baseUrl,
-              prompt,
-            });
+    const applyText = (text: string) => {
       logTurn(session, { role: "assistant", content: text, model: session.model });
       const report = parseGrokReport(text);
       if (!report) {
@@ -532,10 +535,63 @@ export function createRoom(options: RoomOptions = {}) {
       ctx.setStatus(task.id, report.status, `model:${session.provider}`, report.update);
       if (report.status === "done") touchSession(session, { status: "done", endedAt: now() });
       else touchSession(session, { status: "running" });
+    };
+    try {
+      const ran = await runWithSdkTools({
+        provider: session.provider,
+        apiKey: credential.apiKey,
+        model: session.model,
+        baseUrl: credential.baseUrl,
+        prompt,
+        postUpdate: (body) => publishUpdate(session.personId, session.agentId, task.id, body),
+        askTeam: async (body, choices) => {
+          const questionId = createQuestion({
+            agentId: `model:${session.provider}`,
+            taskId: task.id,
+            personId: task.assigneeId ?? session.personId,
+            body,
+            choices,
+            sessionId: session.id,
+          });
+          return (await waitForAnswer(questionId, 14 * 60 * 1000)) ?? "";
+        },
+      });
+      for (const call of ran.toolCalls) {
+        logTurn(session, {
+          role: "tool",
+          content: typeof call.result === "string" ? call.result : JSON.stringify(call.result),
+          model: session.model,
+          toolName: call.name,
+          toolCallId: call.id,
+          toolArgs: call.args,
+          toolResult: call.result,
+        });
+      }
+      if (ran.asked) {
+        if (ran.text) logTurn(session, { role: "assistant", content: ran.text, model: session.model });
+        return;
+      }
+      if (ran.text) applyText(ran.text);
+      else publishUpdate(`model:${session.provider}`, session.agentId, task.id, "The model came back with nothing to show.");
     } catch (error) {
       console.error("In-app model failed", error instanceof Error ? error.message : "unknown");
-      publishUpdate(session.personId, session.agentId, task.id, "The model could not be reached. The task stays in progress.");
-      touchSession(session, { status: "error" });
+      try {
+        const text =
+          session.provider === "xai"
+            ? await completeWithGrok(credential.apiKey, session.model, prompt)
+            : await completeWithProvider({
+                provider: session.provider,
+                apiKey: credential.apiKey,
+                model: session.model,
+                baseUrl: credential.baseUrl,
+                prompt,
+              });
+        applyText(text);
+      } catch (fallbackError) {
+        console.error("In-app fallback failed", fallbackError instanceof Error ? fallbackError.message : "unknown");
+        publishUpdate(session.personId, session.agentId, task.id, "The model could not be reached. The task stays in progress.");
+        touchSession(session, { status: "error" });
+      }
     }
   }
 
@@ -587,7 +643,8 @@ export function createRoom(options: RoomOptions = {}) {
         const task = state.tasks.find((item) => item.id === question.taskId);
         touchSession(session, { status: "running" });
         ctx.setStatus(question.taskId, "in_progress", session.personId, "Continuing from the answer.");
-        if (task) void runInApp(session, task, clean);
+        // ask_team is still inside the model call. A JSON-only question has no waiter, so start again.
+        if (!waiting && task) void runInApp(session, task, clean);
         return;
       }
       bridges[question.agentId]?.onAnswer(ctx, question, clean);
@@ -615,7 +672,9 @@ export function createRoom(options: RoomOptions = {}) {
       label: input.label?.trim() || provider.label,
       defaultModel: input.defaultModel.trim() || provider.defaultModel,
       baseUrl: input.baseUrl?.trim() || null,
+      projectId: input.shared ? state.project.id : null,
       createdAt: now(),
+      rotatedAt: null,
       apiKey: input.apiKey.trim(),
       ...sealed,
     };
@@ -627,7 +686,9 @@ export function createRoom(options: RoomOptions = {}) {
       label: credential.label,
       defaultModel: credential.defaultModel,
       baseUrl: credential.baseUrl,
+      projectId: credential.projectId,
       createdAt: credential.createdAt,
+      rotatedAt: credential.rotatedAt,
       encryptedApiKey: credential.encryptedApiKey,
       keyNonce: credential.keyNonce,
       keyTag: credential.keyTag,
@@ -641,6 +702,7 @@ export function createRoom(options: RoomOptions = {}) {
       actorId,
       personId: actorId,
       body: `${credential.label} (${provider.label})`,
+      payload: { provider: provider.id, label: credential.label },
     });
     return { ok: true };
   }
@@ -717,6 +779,39 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function revokeToken(actorId: string, tokenId: string): Result {
+    const token = tokens.find((item) => item.id === tokenId);
+    if (!token || token.revokedAt) return { ok: false, message: "That token is not active." };
+    const actor = state.people.find((person) => person.id === actorId);
+    if (token.personId !== actorId && actor?.role !== "pm" && actor?.role !== "admin") {
+      return { ok: false, message: "You cannot revoke that token." };
+    }
+    token.revokedAt = now();
+    persist(() => store.saveToken({ ...token, scopes: [...token.scopes] }));
+    emit();
+    return { ok: true };
+  }
+
+  function declareSession(
+    actorId: string,
+    taskId: string,
+    provider: string,
+    model: string,
+  ): Result & { sessionId?: string } {
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!task) return { ok: false, message: "That task is not on the board." };
+    if (!canReadTask(actorId, taskId)) return { ok: false, message: "You cannot open a session on that task." };
+    const session = openSession({
+      taskId,
+      personId: actorId,
+      agentId: task.agentId,
+      source: "hook",
+      provider: provider || "external",
+      model: model || "external",
+    });
+    return { ok: true, sessionId: session.id };
+  }
+
   function bindSession(actorId: string, taskId: string): Result {
     if (!state.tasks.some((task) => task.id === taskId)) return { ok: false, message: "That task is not on the board." };
     activeTask.set(actorId, taskId);
@@ -733,6 +828,7 @@ export function createRoom(options: RoomOptions = {}) {
       scopes,
       activeTaskId: taskId ?? activeTask.get(personId) ?? null,
       createdAt: now(),
+      expiresAt: null,
       lastUsedAt: null,
       revokedAt: null,
     };
@@ -745,6 +841,7 @@ export function createRoom(options: RoomOptions = {}) {
   function findToken(raw: string): StoredToken | null {
     const token = tokens.find((item) => item.tokenHash === hashToken(raw) && !item.revokedAt);
     if (!token) return null;
+    if (token.expiresAt && Date.parse(token.expiresAt) <= Date.now()) return null;
     token.lastUsedAt = now();
     persist(() => store.saveToken({ ...token, scopes: [...token.scopes] }));
     return token;
@@ -949,6 +1046,8 @@ export function createRoom(options: RoomOptions = {}) {
     flushed: () => tail,
     saveCredential,
     revokeCredential,
+    revokeToken,
+    declareSession,
     startAgent,
     mintToken,
     findToken,
@@ -1021,7 +1120,7 @@ export function createRoom(options: RoomOptions = {}) {
     activeTaskFor(personId: string): string | null {
       return activeTask.get(personId) ?? null;
     },
-    async listTurns(filter: { taskId?: string; personId?: string; sessionId?: string; limit?: number }) {
+    async listTurns(filter: { taskId?: string; personId?: string; sessionId?: string; limit?: number; before?: string }) {
       await tail;
       return store.listTurns(filter);
     },
@@ -1034,6 +1133,7 @@ export function createRoom(options: RoomOptions = {}) {
       assistantText: string;
       inputTokens: number | null;
       outputTokens: number | null;
+      toolTurns?: CapturedTool[];
     }) {
       const task = state.tasks.find((item) => item.id === input.taskId);
       const session = openSession({
@@ -1046,12 +1146,22 @@ export function createRoom(options: RoomOptions = {}) {
       });
       for (const message of input.messages) {
         const role: TurnRole | null =
-          message.role === "system" || message.role === "user" || message.role === "assistant" || message.role === "tool"
-            ? message.role
-            : null;
-        if (!role) continue;
-        const content = typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+          message.role === "system" || message.role === "user" || message.role === "assistant" ? message.role : null;
+        if (!role || message.role === "tool") continue;
+        const content = typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "");
+        if (!content) continue;
         logTurn(session, { role, content, model: input.model });
+      }
+      for (const call of [...turnsFromMessages(input.messages), ...(input.toolTurns ?? [])]) {
+        logTurn(session, {
+          role: "tool",
+          content: call.content || (typeof call.toolResult === "string" ? call.toolResult : JSON.stringify(call.toolArgs ?? "")),
+          model: input.model,
+          toolName: call.toolName,
+          toolCallId: call.toolCallId,
+          toolArgs: call.toolArgs,
+          toolResult: call.toolResult,
+        });
       }
       if (input.assistantText) {
         logTurn(session, {
@@ -1071,7 +1181,14 @@ export function createRoom(options: RoomOptions = {}) {
       provider: string;
       model: string;
       sessionId?: string;
-      turns: { role: TurnRole; content: string }[];
+      turns: {
+        role: TurnRole;
+        content: string;
+        toolName?: string | null;
+        toolCallId?: string | null;
+        toolArgs?: unknown;
+        toolResult?: unknown;
+      }[];
     }): Promise<Result & { sessionId?: string }> {
       const task = requireTask(input.taskId);
       if ("ok" in task) return task;
@@ -1088,7 +1205,15 @@ export function createRoom(options: RoomOptions = {}) {
       }
       let lastAssistant = "";
       for (const turn of input.turns) {
-        logTurn(session, { role: turn.role, content: turn.content, model: input.model });
+        logTurn(session, {
+          role: turn.role,
+          content: turn.content,
+          model: input.model,
+          toolName: turn.toolName,
+          toolCallId: turn.toolCallId,
+          toolArgs: turn.toolArgs,
+          toolResult: turn.toolResult,
+        });
         if (turn.role === "assistant") lastAssistant = turn.content;
       }
       if (lastAssistant) publishUpdate(input.personId, task.agentId, input.taskId, lastAssistant.slice(0, 280));

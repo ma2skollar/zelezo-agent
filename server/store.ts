@@ -12,7 +12,9 @@ import type { SealedSecret } from "./secrets.ts";
 
 export type StoredCredential = CredentialView &
   SealedSecret & {
+    projectId: string | null;
     createdAt: string;
+    rotatedAt: string | null;
   };
 
 export type StoredToken = {
@@ -23,6 +25,7 @@ export type StoredToken = {
   scopes: TokenScope[];
   activeTaskId: string | null;
   createdAt: string;
+  expiresAt: string | null;
   lastUsedAt: string | null;
   revokedAt: string | null;
 };
@@ -43,6 +46,19 @@ export type PendingQuestion = {
 
 export type TurnInput = Omit<Turn, "id" | "seq"> & { id?: string };
 
+export type TurnPage = {
+  turns: Turn[];
+  nextCursor: string | null;
+};
+
+export type TurnQuery = {
+  taskId?: string;
+  personId?: string;
+  sessionId?: string;
+  limit?: number;
+  before?: string;
+};
+
 export interface RoomStore {
   readonly kind: "memory" | "mongo";
   loadEvents(): Promise<RoomEvent[]>;
@@ -50,7 +66,7 @@ export interface RoomStore {
   loadSessions(): Promise<AgentSession[]>;
   saveSession(session: AgentSession): Promise<void>;
   appendTurn(turn: TurnInput): Promise<Turn>;
-  listTurns(filter: { taskId?: string; personId?: string; sessionId?: string; limit?: number }): Promise<Turn[]>;
+  listTurns(filter: TurnQuery): Promise<TurnPage>;
   loadCredentials(): Promise<StoredCredential[]>;
   saveCredential(credential: StoredCredential): Promise<void>;
   deleteCredential(id: string): Promise<void>;
@@ -102,16 +118,25 @@ export function createMemoryStore(): RoomStore {
       return { ...turn };
     },
     async listTurns(filter) {
-      const limit = filter.limit ?? 200;
-      return turns
+      const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
+      const matched = turns
         .filter((turn) => {
           if (filter.taskId && turn.taskId !== filter.taskId) return false;
           if (filter.personId && turn.personId !== filter.personId) return false;
           if (filter.sessionId && turn.sessionId !== filter.sessionId) return false;
           return true;
         })
-        .slice(-limit)
-        .map((turn) => ({ ...turn }));
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.seq - b.seq);
+      const cursor = filter.before ? matched.find((turn) => turn.id === filter.before) : undefined;
+      const older = cursor
+        ? matched.filter(
+            (turn) =>
+              turn.createdAt < cursor.createdAt || (turn.createdAt === cursor.createdAt && turn.seq < cursor.seq),
+          )
+        : matched;
+      const page = older.slice(-limit);
+      const nextCursor = older.length > page.length ? (page[0]?.id ?? null) : null;
+      return { turns: page.map((turn) => ({ ...turn })), nextCursor };
     },
     async loadCredentials() {
       return credentials.map((item) => ({ ...item }));
@@ -126,7 +151,7 @@ export function createMemoryStore(): RoomStore {
       if (index !== -1) credentials.splice(index, 1);
     },
     async loadTokens() {
-      return tokens.map((token) => ({ ...token, scopes: [...token.scopes] }));
+      return tokens.map((token) => ({ ...token, scopes: [...token.scopes], expiresAt: token.expiresAt ?? null }));
     },
     async saveToken(token) {
       const index = tokens.findIndex((item) => item.id === token.id);

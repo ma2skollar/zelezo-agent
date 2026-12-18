@@ -168,6 +168,8 @@ export function ProjectRoom() {
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
                   }
                   onStart={(taskId, credentialId, model) => send({ type: "start_agent", taskId, credentialId, model })}
+                  onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
+                  canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
                 <ActivityFeed room={snapshot} />
                 <SetupPanel
@@ -201,6 +203,8 @@ export function ProjectRoom() {
                     send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
                   }
                   onStart={(taskId, credentialId, model) => send({ type: "start_agent", taskId, credentialId, model })}
+                  onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
+                  canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
               ) : null}
               {tab === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}

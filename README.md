@@ -16,7 +16,7 @@ npm run dev
 
 Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
 
-The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`; the Fluid function in `app/api/realtime/route.ts` upgrades the socket and keeps the room in that instance. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
+The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`. The Fluid function in `app/api/realtime/route.ts` upgrades the socket, and `app/api/[...path]/route.ts` with `app/mcp/route.ts` serves the room HTTP API on that same instance: transcripts, credentials, tokens, the OpenAI-compatible proxy, ingest, and MCP. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
 
 ```bash
 npm test   # domain, room, and two-socket checks
@@ -25,7 +25,7 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), events, sessions, and chat turns survive a restart. Saved model keys also need `ZELEZO_SECRET_KEY`, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
+The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), events, sessions, and chat turns survive a restart. A set URI that cannot connect fails startup instead of dropping back to memory. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
 
 ## What you can do
 

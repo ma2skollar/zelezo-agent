@@ -1,25 +1,19 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { randomUUID } from "node:crypto";
 import type { TaskStatus } from "../lib/domain/types.ts";
 import type { Room } from "./room.ts";
 
 const statuses = new Set<TaskStatus>(["up_next", "in_progress", "needs_input", "done"]);
+const sessions = new Map<string, string>();
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-  if (chunks.length === 0) return {};
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
-function bearer(req: IncomingMessage): string | null {
-  const header = req.headers.authorization;
-  if (!header?.toLowerCase().startsWith("bearer ")) return null;
-  return header.slice(7).trim();
+function json(status: number, body: unknown, headers?: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...headers,
+    },
+  });
 }
 
 const tools = [
@@ -32,42 +26,86 @@ const tools = [
   { name: "get_answer", description: "Read the answer for a question, if one has been sent.", inputSchema: { type: "object", properties: { questionId: { type: "string" } }, required: ["questionId"] } },
 ];
 
-export async function handleMcp(req: IncomingMessage, res: ServerResponse, room: Room): Promise<void> {
-  if ((req.method || "GET") !== "POST") {
-    sendJson(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "POST JSON-RPC to /mcp." } });
-    return;
-  }
-  const raw = bearer(req);
+function bearer(request: Request): string | null {
+  const header = request.headers.get("authorization");
+  if (!header?.toLowerCase().startsWith("bearer ")) return null;
+  return header.slice(7).trim();
+}
+
+export async function handleMcp(request: Request, room: Room): Promise<Response> {
+  const method = request.method || "GET";
+  const raw = bearer(request);
   const token = raw ? room.findToken(raw) : null;
   if (!token || !token.scopes.includes("mcp")) {
-    sendJson(res, 401, { jsonrpc: "2.0", error: { code: -32001, message: "Send a token with the mcp scope." } });
-    return;
+    return json(401, { jsonrpc: "2.0", error: { code: -32001, message: "Send a token with the mcp scope." } });
+  }
+
+  if (method === "DELETE") {
+    const id = request.headers.get("mcp-session-id");
+    if (id) sessions.delete(id);
+    return new Response(null, { status: 204 });
+  }
+
+  if (method === "GET") {
+    const existing = request.headers.get("mcp-session-id");
+    const sessionId = existing && sessions.has(existing) ? existing : randomUUID();
+    sessions.set(sessionId, token.personId);
+    const encoder = new TextEncoder();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`: connected ${sessionId}\n\n`));
+        timer = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(": keepalive\n\n"));
+          } catch {
+            if (timer) clearInterval(timer);
+          }
+        }, 15_000);
+      },
+      cancel() {
+        if (timer) clearInterval(timer);
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store",
+        "mcp-session-id": sessionId,
+      },
+    });
+  }
+
+  if (method !== "POST") {
+    return json(405, { jsonrpc: "2.0", error: { code: -32000, message: "POST JSON-RPC to /mcp." } });
   }
 
   let payload: unknown;
   try {
-    payload = await readJson(req);
+    payload = await request.json();
   } catch {
-    sendJson(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Unreadable JSON." } });
-    return;
+    return json(400, { jsonrpc: "2.0", error: { code: -32700, message: "Unreadable JSON." } });
   }
   const message = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
   const id = message.id ?? null;
-  const method = typeof message.method === "string" ? message.method : "";
+  const rpcMethod = typeof message.method === "string" ? message.method : "";
   const params = message.params && typeof message.params === "object" ? (message.params as Record<string, unknown>) : {};
 
-  if (method === "notifications/initialized" || method.startsWith("notifications/")) {
-    res.writeHead(202);
-    res.end();
-    return;
+  if (rpcMethod === "notifications/initialized" || rpcMethod.startsWith("notifications/")) {
+    return new Response(null, { status: 202 });
   }
 
-  const result = await callTool(method, params, room, token.personId, token.id);
-  if ("error" in result && result.error) {
-    sendJson(res, 200, { jsonrpc: "2.0", id, error: result.error });
-    return;
+  const sessionHeader = request.headers.get("mcp-session-id");
+  let sessionId = sessionHeader && sessions.has(sessionHeader) ? sessionHeader : "";
+  if (rpcMethod === "initialize") {
+    sessionId = randomUUID();
+    sessions.set(sessionId, token.personId);
   }
-  sendJson(res, 200, { jsonrpc: "2.0", id, result: result.result });
+  const extra = sessionId ? { "mcp-session-id": sessionId } : undefined;
+
+  const result = await callTool(rpcMethod, params, room, token.personId, token.id);
+  if ("error" in result && result.error) return json(200, { jsonrpc: "2.0", id, error: result.error }, extra);
+  return json(200, { jsonrpc: "2.0", id, result: result.result }, extra);
 }
 
 async function callTool(
@@ -106,7 +144,14 @@ async function runTool(
   const snapshot = room.snapshot();
   if (name === "list_tasks") {
     const status = typeof args.status === "string" ? args.status : "";
-    const tasks = snapshot.tasks.filter((task) => !status || task.status === status);
+    const tasks = snapshot.tasks
+      .filter((task) => !status || task.status === status)
+      .map((task) => ({
+        ...task,
+        sessions: snapshot.sessions.filter(
+          (session) => session.taskId === task.id && (session.status === "running" || session.status === "waiting_input"),
+        ),
+      }));
     return { value: tasks };
   }
   if (name === "get_task_context") {

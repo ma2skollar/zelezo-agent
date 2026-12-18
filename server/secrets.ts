@@ -8,7 +8,10 @@ export type SealedSecret = {
 
 export function resolveSecret(configured: string | undefined): string {
   const value = configured?.trim();
-  if (value && value.length >= 16) return value;
+  if (value && value.length >= 32) return value;
+  if (value) {
+    console.warn("ZELEZO_SECRET_KEY must be at least 32 characters. Saved keys will not reopen after a restart.");
+  }
   return randomBytes(32).toString("hex");
 }
 

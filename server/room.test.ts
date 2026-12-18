@@ -3,9 +3,10 @@ import test from "node:test";
 import { createBridges } from "./bridges/index.ts";
 import { createRoom } from "./room.ts";
 
-test("there are no demo agent bridges", () => {
+test("the only built-in bridge is the in-app SDK, not a demo agent", () => {
   const bridges = createBridges();
-  assert.deepEqual(bridges, {});
+  assert.deepEqual(Object.keys(bridges), ["sdk"]);
+  assert.equal(bridges.sdk?.kind, "sdk");
 });
 
 test("seats are presence across sockets", () => {

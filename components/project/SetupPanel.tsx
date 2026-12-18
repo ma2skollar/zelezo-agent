@@ -162,6 +162,21 @@ export function SetupPanel({
             <li key={token.id}>
               {token.name} · {token.scopes.join(", ")}
               {token.revoked ? " · revoked" : ""}
+              {token.revoked ? null : (
+                <button
+                  type="button"
+                  className="ml-2 text-copper-deep"
+                  onClick={() => {
+                    if (!seat) return;
+                    void fetch(`/api/tokens/${encodeURIComponent(token.id)}`, {
+                      method: "DELETE",
+                      headers: { "x-zelezo-person": seat },
+                    }).then(() => onSaved());
+                  }}
+                >
+                  Revoke
+                </button>
+              )}
             </li>
           ))}
         </ul>

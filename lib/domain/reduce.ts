@@ -6,7 +6,10 @@ const LOG_LIMIT = 80;
 export function emptyRoom(): RoomState {
   return {
     project: { ...projectShell },
-    people: people.map((person) => ({ ...person })),
+    people: people.map((person) => ({
+      ...person,
+      memberships: person.memberships.map((membership) => ({ ...membership })),
+    })),
     agents: agents.map((agent) => ({ ...agent })),
     tasks: [],
     questions: [],
@@ -51,6 +54,10 @@ function addTask(state: RoomState, event: RoomEvent): RoomState {
     assigneeIds,
     agentId: event.agentId ?? null,
     status: event.status ?? "up_next",
+    projectId: event.projectId,
+    createdBy: event.actorId,
+    createdAt: event.at,
+    updatedAt: event.at,
   };
   return { ...state, tasks: [...state.tasks, task] };
 }
@@ -71,6 +78,7 @@ function assignTask(state: RoomState, event: RoomEvent): RoomState {
         assigneeId: assigneeIds[0] ?? task.assigneeId,
         assigneeIds,
         agentId: event.agentId === undefined ? task.agentId : event.agentId,
+        updatedAt: event.at,
       };
     }),
   };
@@ -80,7 +88,9 @@ function changeStatus(state: RoomState, event: RoomEvent): RoomState {
   if (!event.taskId || !event.status) return state;
   return {
     ...state,
-    tasks: state.tasks.map((task) => (task.id === event.taskId ? { ...task, status: event.status! } : task)),
+    tasks: state.tasks.map((task) =>
+      task.id === event.taskId ? { ...task, status: event.status!, updatedAt: event.at } : task,
+    ),
   };
 }
 

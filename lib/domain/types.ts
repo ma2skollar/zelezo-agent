@@ -31,7 +31,10 @@ export type RoomEvent = {
   choices?: string[];
   questionId?: string;
   sessionId?: string;
+  /** Same id as sessionId. Stored under the spec name on roomEvents. */
+  agentSessionId?: string;
   assigneeIds?: string[];
+  payload?: unknown;
 };
 
 export type Project = {
@@ -39,12 +42,20 @@ export type Project = {
   name: string;
   client: string;
   request: string;
+  createdAt: string;
+};
+
+export type Membership = {
+  projectId: string;
+  role: PersonRole;
 };
 
 export type Person = {
   id: string;
   name: string;
   role: PersonRole;
+  email: string | null;
+  memberships: Membership[];
 };
 
 export type Agent = {
@@ -63,6 +74,10 @@ export type Task = {
   assigneeIds: string[];
   agentId: string | null;
   status: TaskStatus;
+  projectId: string;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 export type Question = {

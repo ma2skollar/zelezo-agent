@@ -10,20 +10,27 @@ export function ConnectCursorKey({
   canAct,
   onConnect,
   onDisconnect,
+  embedded = false,
 }: {
   person: Person;
   connected: boolean;
   canAct: boolean;
   onConnect: (apiKey: string) => void;
   onDisconnect: () => void;
+  embedded?: boolean;
 }) {
   const [apiKey, setApiKey] = useState("");
   const [open, setOpen] = useState(!connected);
 
+  const shell = embedded
+    ? "rounded-3xl border border-line bg-card p-5"
+    : "border-b border-line bg-card px-4 py-3 sm:px-6";
+  const inner = embedded ? "flex flex-col gap-3" : "mx-auto flex w-full max-w-7xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between";
+
   if (connected) {
     return (
-      <div className="border-b border-line bg-card px-4 py-3 sm:px-6">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className={shell}>
+        <div className={inner}>
           <p className="text-sm leading-6">
             <span className="font-medium">{person.name}</span> — Cursor / Grok Build key connected. Your live agents
             sync into the room.
@@ -38,8 +45,8 @@ export function ConnectCursorKey({
 
   if (!open) {
     return (
-      <div className="border-b border-line bg-card px-4 py-3 sm:px-6">
-        <div className="mx-auto flex w-full max-w-7xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className={shell}>
+        <div className={inner}>
           <p className="text-sm leading-6 text-muted">
             Add your Cursor API key to show {person.name}’s Grok Build agents in this project.
           </p>
@@ -52,9 +59,9 @@ export function ConnectCursorKey({
   }
 
   return (
-    <div className="border-b border-copper/40 bg-card px-4 py-4 sm:px-6">
+    <div className={embedded ? shell : "border-b border-copper/40 bg-card px-4 py-4 sm:px-6"}>
       <form
-        className="mx-auto flex w-full max-w-7xl flex-col gap-3"
+        className={embedded ? "flex flex-col gap-3" : "mx-auto flex w-full max-w-7xl flex-col gap-3"}
         onSubmit={(event) => {
           event.preventDefault();
           const next = apiKey.trim();

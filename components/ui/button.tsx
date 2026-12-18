@@ -7,9 +7,9 @@ export const buttonVariants = cva(
   {
     variants: {
       variant: {
-        primary: "bg-copper-deep text-card hover:bg-ink",
-        secondary: "border border-line bg-card text-ink hover:bg-paper",
-        ghost: "text-ink hover:bg-ink/5",
+        primary: "bg-copper text-[#1a120e] hover:bg-copper-deep",
+        secondary: "border border-line bg-card text-foreground hover:bg-paper",
+        ghost: "text-foreground hover:bg-foreground/5",
       },
       size: {
         md: "h-10 px-4",

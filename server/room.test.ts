@@ -201,3 +201,93 @@ test("Sara and Tom connect their own Cursor keys and the room merges agents", as
     globalThis.fetch = originalFetch;
   }
 });
+
+test("a command steers a running Cursor agent and is refused for someone else's agent", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  const posts: Array<{ url: string; body: string }> = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = init?.headers as { authorization?: string } | undefined;
+    const header = String(headers?.authorization ?? "");
+    const key = Buffer.from(header.replace(/^Basic\s+/i, ""), "base64").toString("utf8").split(":")[0] ?? "";
+    if (url.includes("/runs/run-1")) {
+      return new Response(
+        JSON.stringify({
+          id: "run-1",
+          agentId: "bc-sara-1",
+          status: "RUNNING",
+          createdAt: "2026-12-18T12:04:00.000Z",
+          updatedAt: "2026-12-18T12:05:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (init?.method === "POST" && url.includes("/runs")) {
+      posts.push({ url, body: String(init.body ?? "") });
+      assert.equal(key, "sara-key");
+      return new Response(JSON.stringify({ delivery: "steered" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/v1/agents?")) {
+      const items =
+        key === "sara-key"
+          ? [
+              {
+                id: "bc-sara-1",
+                name: "Sara reply drafts",
+                status: "ACTIVE",
+                url: "https://cursor.com/agents/bc-sara-1",
+                createdAt: "2026-12-18T12:00:00.000Z",
+                updatedAt: "2026-12-18T12:05:00.000Z",
+                latestRunId: "run-1",
+              },
+            ]
+          : [];
+      return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: userId.sara });
+    room.handle("tom-laptop", { type: "join", personId: userId.tom });
+    room.handle("lena-laptop", { type: "join", personId: userId.lena });
+    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
+    await room.syncCursor();
+    const refused = await room.handle("tom-laptop", {
+      type: "instruct",
+      agentId: "bc-sara-1",
+      taskId: taskId.replyDrafts,
+      text: "Change the tone",
+    });
+    assert.equal(refused.ok, false);
+    const sent = await room.handle("lena-laptop", {
+      type: "instruct",
+      agentId: "bc-sara-1",
+      taskId: taskId.replyDrafts,
+      text: "Keep the house notes in the draft",
+    });
+    assert.equal(sent.ok, true);
+    assert.equal(posts.length, 1);
+    assert.deepEqual(JSON.parse(posts[0]?.body ?? "{}"), {
+      prompt: { text: "Keep the house notes in the draft" },
+      delivery: "steer",
+    });
+    const snap = room.snapshot();
+    assert.equal(snap.tasks.find((task) => task.id === taskId.replyDrafts)?.status, "in_progress");
+    assert.equal(
+      snap.events.some((event) => event.type === "agent_update" && event.body.includes("house notes")),
+      true,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

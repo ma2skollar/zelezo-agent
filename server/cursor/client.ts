@@ -51,6 +51,8 @@ export type LiveCursorAgent = {
 export type CursorClient = {
   listAgents: (limit?: number) => Promise<CursorAgentListItem[]>;
   getRun: (agentId: string, runId: string) => Promise<CursorRun | null>;
+  /** Follow-up (`steer` false) or steer into the active run (`steer` true). */
+  sendRun: (agentId: string, text: string, steer: boolean) => Promise<{ delivery: string }>;
 };
 
 function authHeader(apiKey: string): string {
@@ -62,11 +64,14 @@ export function createCursorClient(
   fetchImpl: typeof fetch = fetch,
   baseUrl = "https://api.cursor.com",
 ): CursorClient {
-  async function request<T>(path: string): Promise<T> {
+  async function request<T>(path: string, init?: { method?: string; body?: string }): Promise<T> {
     const response = await fetchImpl(`${baseUrl}${path}`, {
+      method: init?.method ?? "GET",
+      body: init?.body,
       headers: {
         authorization: authHeader(apiKey),
         accept: "application/json",
+        ...(init?.body ? { "content-type": "application/json" } : {}),
       },
     });
     if (!response.ok) {
@@ -89,6 +94,14 @@ export function createCursorClient(
       } catch {
         return null;
       }
+    },
+    async sendRun(agentId, text, steer) {
+      const payload = steer ? { prompt: { text }, delivery: "steer" } : { prompt: { text } };
+      const data = await request<{ run?: { status?: string }; delivery?: string }>(
+        `/v1/agents/${encodeURIComponent(agentId)}/runs`,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      return { delivery: data.delivery ?? data.run?.status ?? "sent" };
     },
   };
 }

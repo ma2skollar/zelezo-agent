@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/lookup.ts";
+import { runIsBusy } from "../lib/domain/work.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { providerById, providerLabel } from "../lib/domain/providers.ts";
 import { activityFrom, emptyRoom, reduce } from "../lib/domain/reduce.ts";
@@ -884,7 +885,58 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
-  function handle(socketId: string, message: ClientMessage): Result {
+  function cursorClientFor(agentId: string): CursorClient | null {
+    const ownerId = cursorOwners[agentId] ?? liveAgents.find((agent) => agent.id === agentId)?.ownerId ?? null;
+    const key = (ownerId && personCursorKeys.get(ownerId)) || sharedApiKey || null;
+    if (key) return createCursorClient(key);
+    return sharedCursorClient;
+  }
+
+  async function instruct(actorId: string, agentId: string, taskId: string, text: string): Promise<Result> {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!actor) return { ok: false, message: "Unknown seat." };
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!task) return { ok: false, message: "That task is not on the board." };
+    const agent = liveAgents.find((item) => item.id === agentId);
+    if (!agent) return { ok: false, message: "That agent is not in the live Cursor list." };
+    const ownerId = cursorOwners[agentId] ?? agent.ownerId;
+    if (actor.role !== "pm" && actor.role !== "admin" && ownerId !== actorId) {
+      return { ok: false, message: "Only the project manager or the agent’s owner can send a command." };
+    }
+    const client = cursorClientFor(agentId);
+    if (!client) return { ok: false, message: "Connect a Cursor API key before sending a command." };
+    const clean = text.trim();
+    if (!clean) return { ok: false, message: "Write a command first." };
+    try {
+      await client.sendRun(agentId, clean, runIsBusy(agent.runStatus));
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : "The command could not be sent." };
+    }
+    push({
+      id: randomUUID(),
+      type: "agent_update",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      agentId,
+      taskId,
+      body: clean,
+    });
+    if (task.status === "up_next" || task.status === "needs_input") {
+      ctx.setStatus(taskId, "in_progress", actorId, "Sent a command.");
+    }
+    const session = sessions.find(
+      (item) => item.taskId === taskId && item.agentId === agentId && (item.status === "running" || item.status === "waiting_input"),
+    );
+    if (session) logTurn(session, { role: "user", content: clean, model: session.model });
+    void syncCursor();
+    return { ok: true };
+  }
+
+  function handle(socketId: string, message: Extract<ClientMessage, { type: "instruct" }>): Promise<Result>;
+  function handle(socketId: string, message: Exclude<ClientMessage, { type: "instruct" }>): Result;
+  function handle(socketId: string, message: ClientMessage): Result | Promise<Result>;
+  function handle(socketId: string, message: ClientMessage): Result | Promise<Result> {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
     if (typeof actor !== "string") return actor;
@@ -909,6 +961,8 @@ export function createRoom(options: RoomOptions = {}) {
         return connectCursor(actor, message.apiKey);
       case "disconnect_cursor":
         return disconnectCursor(actor);
+      case "instruct":
+        return instruct(actor, message.agentId, message.taskId, message.text);
       default: {
         const unreachable: never = message;
         return unreachable;

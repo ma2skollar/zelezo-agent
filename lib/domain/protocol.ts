@@ -57,6 +57,12 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("disconnect_cursor"),
   }),
+  z.object({
+    type: z.literal("instruct"),
+    agentId: z.string().trim().min(1).max(80),
+    taskId: z.string().trim().min(1).max(80),
+    text: z.string().trim().min(1).max(2000),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

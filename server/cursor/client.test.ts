@@ -48,3 +48,24 @@ test("pullLiveAgents maps Cursor list + run status and owners", async () => {
   assert.equal(live[0]?.runStatus, "RUNNING");
   assert.equal(calls.some((url) => url.includes("/v1/agents?")), true);
 });
+
+test("sendRun steers a busy agent and follows up when the run is idle", async () => {
+  const bodies: Array<{ url: string; method: string; body: string }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    bodies.push({ url: String(input), method: init?.method ?? "GET", body: String(init?.body ?? "") });
+    const payload = bodies.length === 1 ? { delivery: "steered" } : { run: { status: "CREATING" } };
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  };
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  const steered = await client.sendRun("bc-sara-1", "Keep the rent folder", true);
+  const followed = await client.sendRun("bc-sara-1", "Start the next batch", false);
+  assert.equal(steered.delivery, "steered");
+  assert.equal(followed.delivery, "CREATING");
+  assert.equal(bodies[0]?.method, "POST");
+  assert.match(bodies[0]?.url ?? "", /\/v1\/agents\/bc-sara-1\/runs$/);
+  assert.deepEqual(JSON.parse(bodies[0]?.body ?? "{}"), { prompt: { text: "Keep the rent folder" }, delivery: "steer" });
+  assert.deepEqual(JSON.parse(bodies[1]?.body ?? "{}"), { prompt: { text: "Start the next batch" } });
+});

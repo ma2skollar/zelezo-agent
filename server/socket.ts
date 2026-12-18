@@ -36,8 +36,9 @@ function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSoc
     send(socket, { type: "error", message: "This connection is already signed in." });
     return;
   }
-  const result = room.handle(socketId, message.data);
-  if (!result.ok) send(socket, { type: "error", message: result.message });
+  void Promise.resolve(room.handle(socketId, message.data)).then((result) => {
+    if (!result.ok) send(socket, { type: "error", message: result.message });
+  });
 }
 
 export function bindRoomSocket(
@@ -75,7 +76,7 @@ export function bindRoomSocket(
     try {
       await options?.beforeOpen?.();
       if (personId) {
-        const joined = room.handle(socketId, { type: "join", personId });
+        const joined = await Promise.resolve(room.handle(socketId, { type: "join", personId }));
         if (!joined.ok) {
           send(socket, { type: "error", message: joined.message });
           socket.close();

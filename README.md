@@ -40,7 +40,7 @@ GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_
 1. Sign in as the platform admin and map a GitHub username to admin, project manager, or developer (for example `ma2skollar` as developer).
 2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
 3. Open **Account** to see who you are and to link Grok with an xAI API key.
-4. Connect a Cursor API key under **Live from Cursor**. The room polls that account and lists `bc-…` agents.
+4. Connect a Cursor API key under **Agents**. The room polls that account and lists `bc-…` agents.
 
 ## Event schema
 
@@ -61,7 +61,7 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 
 Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
 
-Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, `claim_agent`, `set_credential`, `revoke_credential`, `start_agent`, and `bind_session`. `assign` takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. Those ids are user UUIDs, and `taskId` is the task UUID. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, `claim_agent`, `set_credential`, `revoke_credential`, `start_agent`, `bind_session`, and `instruct`. `instruct` sends a follow-up to a live Cursor agent, or steers the run when it is already going. `assign` takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. Those ids are user UUIDs, and `taskId` is the task UUID. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
 
 Chat turns are not part of the snapshot. `GET /api/tasks/:id/transcript` returns sessions and turns. A project manager can read every log. A developer can read logs for tasks they are assigned to, and their own.
 

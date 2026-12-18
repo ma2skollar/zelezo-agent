@@ -71,6 +71,15 @@ export function createDocumentDatabase(): DocumentDatabase {
   return { users: new Map(), tasks: new Map(), project: null };
 }
 
+export function asArray<T>(value: readonly T[] | null | undefined): T[] {
+  return Array.isArray(value) ? [...value] : [];
+}
+
+/** Sessions embedded on a task. A legacy row may have no `participants` array. */
+export function sessionsFrom(doc: { participants?: readonly { sessions?: readonly AgentSession[] | null }[] | null }): AgentSession[] {
+  return asArray(doc.participants).flatMap((participant) => asArray(participant.sessions).map((session) => ({ ...session })));
+}
+
 function cloneCredential(credential: StoredCredential): StoredCredential {
   return { ...credential };
 }
@@ -86,8 +95,8 @@ function cloneQuestion(question: PendingQuestion): PendingQuestion {
 function cloneParticipant(participant: TaskParticipant): TaskParticipant {
   return {
     userId: participant.userId,
-    sessions: participant.sessions.map((session) => ({ ...session })),
-    logs: participant.logs.map((log) => ({ ...log })),
+    sessions: asArray(participant.sessions).map((session) => ({ ...session })),
+    logs: asArray(participant.logs).map((log) => ({ ...log })),
   };
 }
 
@@ -143,11 +152,12 @@ export function ensureProject(db: DocumentDatabase, id: string, at: string): Pro
 }
 
 export function toTask(doc: TaskDocument): Task {
+  const assigneeIds = asArray(doc.assigneeIds);
   return {
     id: doc._id,
-    title: doc.title,
-    assigneeIds: [...doc.assigneeIds],
-    assigneeId: doc.assigneeIds[0] ?? null,
+    title: doc.title ?? "",
+    assigneeIds,
+    assigneeId: assigneeIds[0] ?? null,
     agentId: doc.agentId,
     status: doc.status,
     projectId: doc.projectId,
@@ -159,7 +169,7 @@ export function toTask(doc: TaskDocument): Task {
 
 export function mergeTask(existing: TaskDocument | null, task: Task): TaskDocument {
   const assigneeIds = [...new Set(task.assigneeIds.length ? task.assigneeIds : task.assigneeId ? [task.assigneeId] : [])];
-  const participants = (existing?.participants ?? []).map(cloneParticipant);
+  const participants = asArray(existing?.participants).map(cloneParticipant);
   for (const userId of assigneeIds) ensureParticipant(participants, userId);
   return {
     _id: task.id,
@@ -172,7 +182,7 @@ export function mergeTask(existing: TaskDocument | null, task: Task): TaskDocume
     updatedAt: task.updatedAt,
     assigneeIds,
     participants,
-    questions: (existing?.questions ?? []).map(cloneQuestion),
+    questions: asArray(existing?.questions).map(cloneQuestion),
   };
 }
 
@@ -306,9 +316,9 @@ export function pageLogs(docs: TaskDocument[], filter: TurnQuery): TurnPage {
   const matched: Turn[] = [];
   for (const doc of docs) {
     if (filter.taskId && doc._id !== filter.taskId) continue;
-    for (const participant of doc.participants) {
+    for (const participant of asArray(doc.participants)) {
       if (filter.personId && participant.userId !== filter.personId) continue;
-      for (const log of participant.logs) {
+      for (const log of asArray(participant.logs)) {
         if (filter.sessionId && log.sessionId !== filter.sessionId) continue;
         matched.push(log);
       }
@@ -420,7 +430,7 @@ function personFrom(user: UserDocument): Person {
     name: user.name,
     role: user.role,
     email: user.email,
-    memberships: user.memberships.map((membership) => ({ ...membership })),
+    memberships: asArray(user.memberships).map((membership) => ({ ...membership })),
   };
 }
 
@@ -435,9 +445,7 @@ export function createMemoryStore(): RoomStore {
       appendEvent(db, event);
     },
     async loadSessions() {
-      return [...db.tasks.values()].flatMap((task) =>
-        task.participants.flatMap((participant) => participant.sessions.map((session) => ({ ...session }))),
-      );
+      return [...db.tasks.values()].flatMap((task) => sessionsFrom(task));
     },
     async saveSession(session) {
       putSession(ensureTask(db, session.taskId, session.projectId, session.startedAt), session);

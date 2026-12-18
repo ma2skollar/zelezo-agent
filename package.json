@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "NODE_ENV=production node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server/index.ts",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test lib/domain/reduce.test.ts server/room.test.ts server/realtime.test.ts server/bridges/parse.test.ts server/share.test.ts server/cursor/client.test.ts server/secrets.test.ts server/store.test.ts server/llm-proxy.test.ts server/mcp.test.ts"
+    "test": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test lib/domain/reduce.test.ts lib/domain/mailSort.test.ts server/room.test.ts server/realtime.test.ts server/bridges/parse.test.ts server/share.test.ts server/cursor/client.test.ts server/secrets.test.ts server/store.test.ts server/llm-proxy.test.ts server/mcp.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^3.0.148",

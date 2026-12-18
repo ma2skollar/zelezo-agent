@@ -25,7 +25,13 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), events, sessions, and chat turns survive a restart. A set URI that cannot connect fails startup instead of dropping back to memory. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
+The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), the board survives a restart. The database is three document collections, not a table per relation:
+
+- `users` — one document per person. `_id` is that person's UUID.
+- `tasks` — one document per task. `_id` is that task's UUID. `assigneeIds` is the list of user UUIDs assigned to the task. Each assigned user has a `participants` entry, and that entry holds the LLM logs for that task and that user.
+- `projects` — the board itself, including the event log and any shared model keys.
+
+A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
 
 ## What you can do
 
@@ -43,7 +49,7 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 | --- | --- | --- |
 | `client_request` | The client asked for the work | `body` |
 | `task_created` | A task landed on the board | `taskId`, `body` (title), `status` |
-| `task_assigned` | A person, and maybe an agent, owns it | `taskId`, `personId`, `agentId` |
+| `task_assigned` | A person, and maybe an agent, owns it | `taskId` (task UUID), `personId` (user UUID), `agentId` |
 | `status_changed` | Up next, in progress, needs input, or done | `taskId`, `status` |
 | `agent_update` | What an agent is doing | `agentId`, `taskId`, `body` |
 | `question` | An agent needs a decision | `agentId`, `taskId`, `personId`, `body`, `choices` |
@@ -54,7 +60,7 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 
 Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
 
-Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, `claim_agent`, `set_credential`, `revoke_credential`, `start_agent`, and `bind_session`. `assign` takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, `claim_agent`, `set_credential`, `revoke_credential`, `start_agent`, and `bind_session`. `assign` takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. Those ids are user UUIDs, and `taskId` is the task UUID. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
 
 Chat turns are not part of the snapshot. `GET /api/tasks/:id/transcript` returns sessions and turns. A project manager can read every log. A developer can read logs for tasks they are assigned to, and their own.
 
@@ -69,6 +75,7 @@ server/realtime.ts WebSocket on /api/realtime and /realtime
 server/index.ts    Next.js plus the room, one port
 server/bridges/    in-app providers, including xAI in grok.ts
 server/cursor/     Cloud Agents API client
+server/documents.ts   user, task, and project documents; LLM logs live on the task under each user
 server/mongo-store.ts  MongoDB store used when MONGODB_URI is set
 server/api.ts      transcripts, credentials, tokens, proxy, ingest, MCP
 app/api/realtime  Vercel Fluid WebSocket for the deployed site

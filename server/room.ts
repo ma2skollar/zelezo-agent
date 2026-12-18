@@ -431,7 +431,7 @@ export function createRoom(options: RoomOptions = {}) {
     }
     const clean = title.trim();
     if (!clean) return { ok: false, message: "Give the task a title." };
-    const taskId = `task-${randomUUID()}`;
+    const taskId = randomUUID();
     push({
       id: randomUUID(),
       type: "task_created",

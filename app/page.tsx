@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { people, roleLabel } from "@/lib/domain/catalog";
 import { cn } from "@/lib/utils";
 
-const seats = [
-  { id: "lena", name: "Lena", role: "Project manager", task: "Owns the board and assigns live Cursor agents." },
-  { id: "tom", name: "Tom", role: "Developer", task: "Connects his Cursor key and shows his Grok Build agents." },
-  { id: "sara", name: "Sara", role: "Developer", task: "Connects her Cursor key and shows her Grok Build agents." },
-];
+const blurbs: Record<string, string> = {
+  Lena: "Owns the board and assigns live Cursor agents.",
+  Tom: "Connects his Cursor key and shows his Grok Build agents.",
+  Sara: "Connects her Cursor key and shows her Grok Build agents.",
+};
+
+const sara = people.find((person) => person.name === "Sara");
 
 export default function Home() {
   return (
@@ -31,7 +34,7 @@ export default function Home() {
             agents from Cursor—no demo agents. The Lindenhof board stays shared; agent status comes only from Grok Build.
           </p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Link href="/project?as=sara" className={cn(buttonVariants({ size: "lg" }))}>
+            <Link href={sara ? `/project?as=${sara.id}` : "/project"} className={cn(buttonVariants({ size: "lg" }))}>
               Open as Sara
             </Link>
             <Link href="/project" className={cn(buttonVariants({ variant: "secondary", size: "lg" }))}>
@@ -41,15 +44,15 @@ export default function Home() {
         </section>
 
         <section className="grid gap-3 md:grid-cols-3">
-          {seats.map((seat) => (
+          {people.map((person) => (
             <Link
-              key={seat.id}
-              href={`/project?as=${seat.id}`}
+              key={person.id}
+              href={`/project?as=${person.id}`}
               className="rounded-[28px] border border-line bg-card p-5 transition-colors hover:bg-paper"
             >
-              <p className="text-sm text-muted">{seat.role}</p>
-              <h2 className="mt-2 font-display text-3xl">{seat.name}</h2>
-              <p className="mt-2 leading-7 text-muted">{seat.task}</p>
+              <p className="text-sm text-muted">{roleLabel(person.role)}</p>
+              <h2 className="mt-2 font-display text-3xl">{person.name}</h2>
+              <p className="mt-2 leading-7 text-muted">{blurbs[person.name]}</p>
             </Link>
           ))}
         </section>

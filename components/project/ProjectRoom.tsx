@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
-import { people, seatIds } from "@/lib/domain/catalog";
+import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
+import { canAnswerQuestion, canCreateTasks } from "@/lib/domain/lookup";
 import { ActivityFeed } from "./ActivityFeed";
 import { AgentPanel } from "./AgentPanel";
 import { PresenceBar } from "./PresenceBar";
@@ -50,6 +51,8 @@ export function ProjectRoom() {
   }
 
   const canAct = Boolean(seat && connected && snapshot);
+  const seated = snapshot?.people.find((person) => person.id === seat);
+  const canAddTasks = Boolean(canAct && canCreateTasks(seated?.role));
 
   return (
     <div className="min-h-dvh overflow-x-clip">
@@ -89,6 +92,7 @@ export function ProjectRoom() {
                   className="h-10 rounded-full bg-ink px-4 text-sm text-card"
                 >
                   Sit as {person.name}
+                  <span className="ml-2 opacity-70">{roleLabel(person.role)}</span>
                 </button>
               ))}
             </div>
@@ -111,7 +115,9 @@ export function ProjectRoom() {
             </section>
             <QuestionList
               room={snapshot}
+              seat={seat}
               canAct={canAct}
+              canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
               onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
             />
             <div className="flex gap-1 lg:hidden" role="tablist" aria-label="Project">
@@ -138,7 +144,9 @@ export function ProjectRoom() {
               <div className="flex min-w-0 flex-col gap-8">
                 <TaskBoard
                   room={snapshot}
+                  seat={seat}
                   canAct={canAct}
+                  canCreate={canAddTasks}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
                 />
@@ -150,7 +158,9 @@ export function ProjectRoom() {
               {tab === "tasks" ? (
                 <TaskBoard
                   room={snapshot}
+                  seat={seat}
                   canAct={canAct}
+                  canCreate={canAddTasks}
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
                 />

@@ -38,19 +38,19 @@ test("two laptops see the same task and the same answer", async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
   const lena = await openSocket(port);
-  const tom = await openSocket(port);
+  const sara = await openSocket(port);
 
   try {
     const lenaJoined = waitFor(lena, (snapshot) => snapshot.presence.some((person) => person.personId === "lena" && person.online));
     lena.send(JSON.stringify({ type: "join", personId: "lena" }));
     await lenaJoined;
 
-    const tomJoined = waitFor(tom, (snapshot) => snapshot.presence.some((person) => person.personId === "tom" && person.online));
-    tom.send(JSON.stringify({ type: "join", personId: "tom" }));
-    await tomJoined;
+    const saraJoined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    await saraJoined;
 
     const title = "Check the bounce address";
-    const seen = waitFor(tom, (snapshot) => snapshot.tasks.some((task) => task.title === title));
+    const seen = waitFor(sara, (snapshot) => snapshot.tasks.some((task) => task.title === title));
     lena.send(JSON.stringify({ type: "create_task", title }));
     const created = await seen;
     assert.equal(created.tasks.some((task) => task.title === title), true);
@@ -59,13 +59,13 @@ test("two laptops see the same task and the same answer", async () => {
       lena,
       (snapshot) => snapshot.questions.some((question) => question.id === "q-repair" && question.answer === "Write a reply draft"),
     );
-    tom.send(JSON.stringify({ type: "answer", questionId: "q-repair", text: "Write a reply draft" }));
+    sara.send(JSON.stringify({ type: "answer", questionId: "q-repair", text: "Write a reply draft" }));
     const after = await answered;
     assert.equal(after.tasks.find((task) => task.id === "reply-drafts")?.status, "in_progress");
     assert.equal(after.presence.filter((person) => person.online).length, 2);
   } finally {
     lena.close();
-    tom.close();
+    sara.close();
     await realtime.close();
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }

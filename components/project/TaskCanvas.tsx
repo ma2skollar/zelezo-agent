@@ -399,7 +399,7 @@ function AssignRow({
           return;
         }
         if ((launching || sending) && !keyReady) {
-          setNote("Connect a Cursor API key before launching or sending to Grok Build.");
+          setNote("Add a Cursor API key on Account before launching or sending to Grok Build.");
           return;
         }
         const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];

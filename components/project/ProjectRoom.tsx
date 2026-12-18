@@ -7,7 +7,6 @@ import type { TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./ActivityFeed";
 import { BudgetPanel } from "./BudgetPanel";
-import { ConnectCursorKey } from "./ConnectCursorKey";
 import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { SetupPanel } from "./SetupPanel";
@@ -164,23 +163,13 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
           {snapshot && section === "activity" ? <ActivityFeed room={snapshot} /> : null}
           {snapshot && section === "budget" ? <BudgetPanel room={snapshot} person={seated} /> : null}
           {snapshot && section === "agents" && seated ? (
-            <div className="flex flex-col gap-8">
-              <ConnectCursorKey
-                person={seated}
-                connected={snapshot.cursorSync.connectedPersonIds.includes(seat)}
-                canAct={canAct}
-                embedded
-                onConnect={(apiKey) => send({ type: "connect_cursor", apiKey })}
-                onDisconnect={() => send({ type: "disconnect_cursor" })}
-              />
-              <LiveCursorAgents
-                room={snapshot}
-                seat={seat}
-                seated={seated}
-                canAct={canAct}
-                onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
-              />
-            </div>
+            <LiveCursorAgents
+              room={snapshot}
+              seat={seat}
+              seated={seated}
+              canAct={canAct}
+              onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+            />
           ) : null}
           {snapshot && section === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
           {snapshot && section === "request" ? (

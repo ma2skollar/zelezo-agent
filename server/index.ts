@@ -75,5 +75,5 @@ await new Promise<void>((resolve) => {
 
 const shownHost = hostname === "0.0.0.0" ? "localhost" : hostname;
 console.log(`zelezo room at http://${shownHost}:${port}`);
-console.log("Agents appear only after a developer connects a Cursor API key (Live from Cursor).");
+console.log("Agents appear after a person saves a Cursor API key on Account.");
 console.log(process.env.MONGODB_URI ? "Room storage is MongoDB." : "Room storage is in memory. The board starts empty.");

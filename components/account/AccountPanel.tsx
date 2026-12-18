@@ -11,17 +11,55 @@ export function AccountPanel({
   githubLogin,
   platformAdmin,
   grokLinked,
+  cursorLinked,
 }: {
   name: string;
   role: PersonRole;
   githubLogin: string | null;
   platformAdmin: boolean;
   grokLinked: boolean;
+  cursorLinked: boolean;
 }) {
   const [apiKey, setApiKey] = useState("");
   const [linked, setLinked] = useState(grokLinked);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [cursorKey, setCursorKey] = useState("");
+  const [cursorSaved, setCursorSaved] = useState(cursorLinked);
+  const [cursorError, setCursorError] = useState<string | null>(null);
+  const [cursorPending, setCursorPending] = useState(false);
+
+  async function saveCursor(event: FormEvent) {
+    event.preventDefault();
+    setCursorPending(true);
+    setCursorError(null);
+    const response = await fetch("/api/account/cursor", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ apiKey: cursorKey }),
+    });
+    const body = (await response.json()) as { error?: string };
+    setCursorPending(false);
+    if (!response.ok) {
+      setCursorError(body.error ?? "The Cursor key was not saved.");
+      return;
+    }
+    setCursorKey("");
+    setCursorSaved(true);
+  }
+
+  async function removeCursor() {
+    setCursorPending(true);
+    setCursorError(null);
+    const response = await fetch("/api/account/cursor", { method: "DELETE" });
+    const body = (await response.json()) as { error?: string };
+    setCursorPending(false);
+    if (!response.ok) {
+      setCursorError(body.error ?? "The Cursor key was not removed.");
+      return;
+    }
+    setCursorSaved(false);
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -35,7 +73,7 @@ export function AccountPanel({
     const body = (await response.json()) as { error?: string };
     setPending(false);
     if (!response.ok) {
-      setError(body.error ?? "The Grok key was not saved.");
+      setError(body.error ?? "The xAI key was not saved.");
       return;
     }
     setApiKey("");
@@ -64,13 +102,56 @@ export function AccountPanel({
           </Link>
         ) : null}
       </section>
-      <form className="flex flex-col gap-3 rounded-[28px] border border-line bg-card p-5" onSubmit={save}>
-        <h2 className="text-lg">Grok</h2>
+      <form className="flex flex-col gap-3 rounded-[28px] border border-line bg-card p-5" onSubmit={saveCursor}>
+        <h2 className="text-lg">Grok Build</h2>
         <p className="text-sm leading-6 text-muted">
-          {linked ? "A Grok API key is saved for this account. Paste a new key to replace it." : "Add an xAI API key to link Grok to this account."}
+          {cursorSaved
+            ? "A Cursor API key is saved on this account. The Agents tab loads the agents from that key. Paste a new key to replace it."
+            : "This is the only place to add a Cursor API key. Paste the key from the Cursor account where you start Grok Build agents. The Agents tab then loads those agents."}
         </p>
         <input
-          aria-label="Grok API key"
+          aria-label="Cursor API key"
+          type="password"
+          autoComplete="off"
+          value={cursorKey}
+          placeholder="Cursor API key"
+          onChange={(event) => setCursorKey(event.target.value)}
+          className="h-10 rounded-full border border-line bg-paper px-4 text-sm"
+        />
+        {cursorError ? (
+          <p role="alert" className="text-sm text-copper-deep">
+            {cursorError}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="submit"
+            disabled={cursorPending || cursorKey.trim().length < 8}
+            className="h-10 rounded-full bg-ink px-4 text-sm text-card disabled:opacity-50"
+          >
+            {cursorPending ? "Saving" : cursorSaved ? "Replace key" : "Save key"}
+          </button>
+          {cursorSaved ? (
+            <button
+              type="button"
+              disabled={cursorPending}
+              onClick={() => void removeCursor()}
+              className="h-10 rounded-full border border-line px-4 text-sm disabled:opacity-50"
+            >
+              Remove key
+            </button>
+          ) : null}
+        </div>
+      </form>
+      <form className="flex flex-col gap-3 rounded-[28px] border border-line bg-card p-5" onSubmit={save}>
+        <h2 className="text-lg">xAI model</h2>
+        <p className="text-sm leading-6 text-muted">
+          {linked
+            ? "An xAI API key is saved for in-app model replies. This is not the Grok Build key. Paste a new key to replace it."
+            : "Optional. Add an xAI API key for in-app model replies. Grok Build agents use the Cursor key above."}
+        </p>
+        <input
+          aria-label="xAI API key"
           type="password"
           autoComplete="off"
           value={apiKey}
@@ -84,7 +165,7 @@ export function AccountPanel({
           </p>
         ) : null}
         <button type="submit" disabled={pending || apiKey.trim().length === 0} className="h-10 rounded-full bg-ink px-4 text-sm text-card disabled:opacity-50">
-          {pending ? "Saving" : linked ? "Replace Grok key" : "Link Grok"}
+          {pending ? "Saving" : linked ? "Replace xAI key" : "Save xAI key"}
         </button>
       </form>
       <form action="/api/auth/logout" method="post">

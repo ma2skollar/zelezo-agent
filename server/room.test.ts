@@ -24,6 +24,43 @@ test("seats are presence across sockets", () => {
   assert.equal(room.snapshot().presence.find((person) => person.personId === userId.sara)?.online, false);
 });
 
+test("a Cursor key saved on the account loads that person's agents", async () => {
+  const room = createRoom({ autostart: false, env: {}, cursorClient: null, cursorPollMs: 60_000 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    if (String(input).includes("/v1/agents?") && !String(input).includes("/runs/")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-account-1",
+              name: "Account agent",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-account-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const saved = room.connectCursor(userId.sara, "sara-account-key");
+    assert.equal(saved.ok, true);
+    await room.syncCursor();
+    assert.equal(room.snapshot().cursorSync.connectedPersonIds.includes(userId.sara), true);
+    assert.equal(room.snapshot().liveAgents.some((agent) => agent.id === "bc-account-1" && agent.ownerId === userId.sara), true);
+    assert.equal(room.disconnectCursor(userId.sara).ok, true);
+    assert.equal(room.snapshot().cursorSync.connectedPersonIds.includes(userId.sara), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("the PM can add a task without a demo agent", () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
   room.handle("lena-laptop", { type: "join", personId: userId.lena });

@@ -1,16 +1,30 @@
 import { mapTaskId, mapUserId } from "../lib/domain/ids.ts";
 import type { AgentSession, Person, Project, RoomEvent, Task, Turn } from "../lib/domain/types.ts";
+import type { SealedSecret } from "./secrets.ts";
 import type { PendingQuestion, RoomStore, StoredCredential, StoredToken, TurnInput, TurnPage, TurnQuery } from "./store.ts";
 
-/** One person. Credentials and access tokens live on the user, not in their own collections. */
+/** Sign-in session stored on the user it belongs to. The browser only keeps the session id. */
+export type UserSession = {
+  id: string;
+  kind: "admin" | "user";
+  personId: string;
+  githubLogin: string | null;
+  expiresAt: number;
+};
+
+/** One person. Keys, tokens, GitHub login, Cursor claims, and sessions live on this document. */
 export type UserDocument = {
   _id: string;
   name: string;
   role: Person["role"];
   email: string | null;
+  githubLogin: string | null;
   memberships: Person["memberships"];
   credentials: StoredCredential[];
   tokens: StoredToken[];
+  cursorKey: SealedSecret | null;
+  cursorAgentIds: string[];
+  sessions: UserSession[];
 };
 
 /**
@@ -248,9 +262,13 @@ export function savePeople(db: DocumentDatabase, people: Person[]): void {
       name: person.name,
       role: person.role,
       email: person.email,
+      githubLogin: existing?.githubLogin ?? null,
       memberships: person.memberships.map((membership) => ({ ...membership })),
       credentials: existing?.credentials.map(cloneCredential) ?? [],
       tokens: existing?.tokens.map(cloneToken) ?? [],
+      cursorKey: existing?.cursorKey ? { ...existing.cursorKey } : null,
+      cursorAgentIds: asArray(existing?.cursorAgentIds),
+      sessions: asArray(existing?.sessions).map((session) => ({ ...session })),
     });
   }
   db.users = next;
@@ -275,9 +293,13 @@ function emptyUser(id: string): UserDocument {
     name: "",
     role: "developer",
     email: null,
+    githubLogin: null,
     memberships: [],
     credentials: [],
     tokens: [],
+    cursorKey: null,
+    cursorAgentIds: [],
+    sessions: [],
   };
 }
 
@@ -367,9 +389,13 @@ export function documentsFromRelational(dump: RelationalDump): DocumentDatabase 
       name: person.name,
       role: person.role,
       email: person.email,
+      githubLogin: null,
       memberships: person.memberships.map((membership) => ({ ...membership })),
       credentials: [],
       tokens: [],
+      cursorKey: null,
+      cursorAgentIds: [],
+      sessions: [],
     });
   }
   for (const task of dump.tasks) {
@@ -432,6 +458,45 @@ function personFrom(user: UserDocument): Person {
     email: user.email,
     memberships: asArray(user.memberships).map((membership) => ({ ...membership })),
   };
+}
+
+export function writeCursorKey(db: DocumentDatabase, personId: string, sealed: SealedSecret | null): void {
+  const user = db.users.get(personId) ?? emptyUser(personId);
+  user.cursorKey = sealed ? { ...sealed } : null;
+  db.users.set(personId, user);
+}
+
+export function readCursorKeys(db: DocumentDatabase): Array<{ personId: string } & SealedSecret> {
+  const keys: Array<{ personId: string } & SealedSecret> = [];
+  for (const user of db.users.values()) {
+    if (!user.cursorKey) continue;
+    keys.push({ personId: user._id, ...user.cursorKey });
+  }
+  return keys;
+}
+
+export function readCursorClaims(db: DocumentDatabase): Record<string, string> {
+  const owners: Record<string, string> = {};
+  for (const user of db.users.values()) {
+    for (const agentId of asArray(user.cursorAgentIds)) owners[agentId] = user._id;
+  }
+  return owners;
+}
+
+export function writeCursorClaims(db: DocumentDatabase, owners: Record<string, string>): void {
+  const byPerson = new Map<string, string[]>();
+  for (const [agentId, personId] of Object.entries(owners)) {
+    const list = byPerson.get(personId) ?? [];
+    list.push(agentId);
+    byPerson.set(personId, list);
+  }
+  for (const user of db.users.values()) user.cursorAgentIds = byPerson.get(user._id) ?? [];
+  for (const [personId, agentIds] of byPerson) {
+    if (db.users.has(personId)) continue;
+    const user = emptyUser(personId);
+    user.cursorAgentIds = agentIds;
+    db.users.set(personId, user);
+  }
 }
 
 export function createMemoryStore(): RoomStore {
@@ -503,6 +568,18 @@ export function createMemoryStore(): RoomStore {
     },
     async loadQuestions() {
       return [...db.tasks.values()].flatMap((task) => task.questions.map(cloneQuestion));
+    },
+    async loadCursorKeys() {
+      return readCursorKeys(db);
+    },
+    async saveCursorKey(personId, sealed) {
+      writeCursorKey(db, personId, sealed);
+    },
+    async loadCursorClaims() {
+      return readCursorClaims(db);
+    },
+    async saveCursorClaims(owners) {
+      writeCursorClaims(db, owners);
     },
   };
 }

@@ -47,9 +47,12 @@ export async function DELETE(request: Request): Promise<Response> {
   if (!(await requireAdmin(request))) return json(401, { error: "Sign in as the platform admin." });
   const login = githubLogin(new URL(request.url).searchParams.get("login") ?? "");
   if (!login) return json(400, { error: "Enter a GitHub username." });
+  const store = await directory();
+  const mapped = await store.userByLogin(login);
+  if (!mapped) return json(404, { error: "That GitHub user is not on this project." });
   const room = await readyRoom();
-  const removed = room.removePerson(login);
+  const removed = room.removePerson(mapped.personId);
   if (!removed.ok) return json(400, { error: removed.message });
-  await (await directory()).deleteUser(login);
+  await store.deleteUser(login);
   return json(200, { ok: true });
 }

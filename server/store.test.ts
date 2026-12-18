@@ -9,6 +9,25 @@ function member(id: string, name: string, role: Person["role"]): Person {
   return { id, name, role, email: null, memberships: [{ projectId: "project", role }] };
 }
 
+test("a cursor key and a claimed agent stay on the user across a restart", async () => {
+  const store = createMemoryStore();
+  const secret = "test-secret-key-32bytes-minimum";
+  const first = await bootRoom({ ZELEZO_SECRET_KEY: secret }, { store, secret, autostart: false });
+  first.ensurePerson(member(userId.tom, "Tom", "developer"));
+  assert.equal(first.handle("tom-laptop", { type: "join", personId: userId.tom }).ok, true);
+  assert.equal(first.handle("tom-laptop", { type: "connect_cursor", apiKey: "cursor-test-key" }).ok, true);
+  await store.saveCursorClaims({ "bc-tom": userId.tom });
+  await first.flushed();
+
+  const second = await bootRoom({ ZELEZO_SECRET_KEY: secret }, { store, secret, autostart: false });
+  assert.equal(second.snapshot().cursorSync.connectedPersonIds.includes(userId.tom), true);
+  assert.equal((await store.loadCursorClaims())["bc-tom"], userId.tom);
+  assert.equal(second.handle("tom-laptop", { type: "join", personId: userId.tom }).ok, true);
+  assert.equal(second.handle("tom-laptop", { type: "disconnect_cursor" }).ok, true);
+  await second.flushed();
+  assert.equal((await store.loadCursorKeys()).length, 0);
+});
+
 test("a second boot replays tasks, turns, and credentials from the store", async () => {
   const store = createMemoryStore();
   const secret = "test-secret-key-32bytes-minimum";

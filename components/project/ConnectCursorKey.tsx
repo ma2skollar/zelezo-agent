@@ -75,7 +75,7 @@ export function ConnectCursorKey({
           <h2 className="font-display text-2xl">Add your Cursor API key</h2>
           <p className="mt-1 max-w-2xl text-sm leading-6 text-muted">
             Sitting as {person.name}. Paste the API key from the Cursor account where you start Grok Build agents
-            (Dashboard → API Keys). The key is sent only to this room’s server and is never shown to teammates.
+            (Dashboard → API Keys). The key is saved on your account and is never shown to teammates.
           </p>
         </div>
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">

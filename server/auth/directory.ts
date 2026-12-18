@@ -1,4 +1,5 @@
 import type { PersonRole } from "../../lib/domain/types.ts";
+import type { UserDocument, UserSession } from "../documents.ts";
 import { mongoDb } from "../mongo-store.ts";
 
 export type DirectoryUser = {
@@ -98,47 +99,72 @@ export function memoryAuthStore(): AuthStore {
   };
 }
 
+const accountInsert: Omit<UserDocument, "_id" | "name" | "role" | "sessions"> = {
+  email: null,
+  githubLogin: null,
+  memberships: [],
+  credentials: [],
+  tokens: [],
+  cursorKey: null,
+  cursorAgentIds: [],
+};
+
 async function mongoAuthStore(uri: string): Promise<AuthStore> {
   const db = await mongoDb(uri);
-  const users = db.collection<DirectoryUser & { _id: string }>("directory");
-  const sessions = db.collection<SessionRecord & { _id: string }>("sessions");
+  const users = db.collection<UserDocument>("users");
   const pending = db.collection<PendingLogin & { _id: string }>("oauth_pending");
   return {
     async userByLogin(login) {
-      const doc = await users.findOne({ _id: normalize(login) });
-      return doc ? { githubLogin: doc.githubLogin, name: doc.name, role: doc.role, personId: doc.personId } : null;
+      const githubLogin = normalize(login);
+      const doc = await users.findOne({ githubLogin });
+      if (!doc?.githubLogin) return null;
+      return { githubLogin: doc.githubLogin, name: doc.name || githubLogin, role: doc.role, personId: doc._id };
     },
     async users() {
-      const docs = await users.find({}).toArray();
-      return docs.map((doc) => ({ githubLogin: doc.githubLogin, name: doc.name, role: doc.role, personId: doc.personId }));
+      const docs = await users.find({ githubLogin: { $type: "string" } }).toArray();
+      return docs.flatMap((doc) =>
+        doc.githubLogin
+          ? [{ githubLogin: doc.githubLogin, name: doc.name || doc.githubLogin, role: doc.role, personId: doc._id }]
+          : [],
+      );
     },
     async saveUser(user) {
       const githubLogin = normalize(user.githubLogin);
+      const personId = user.personId || githubLogin;
+      await users.updateMany({ githubLogin, _id: { $ne: personId } }, { $set: { githubLogin: null } });
       await users.updateOne(
-        { _id: githubLogin },
-        { $set: { githubLogin, name: user.name, role: user.role, personId: user.personId || githubLogin } },
+        { _id: personId },
+        { $set: { githubLogin, name: user.name, role: user.role }, $setOnInsert: { ...accountInsert, sessions: [] } },
         { upsert: true },
       );
     },
     async deleteUser(login) {
-      await users.deleteOne({ _id: normalize(login) });
+      await users.updateOne({ githubLogin: normalize(login) }, { $set: { githubLogin: null } });
     },
     async createSession(input, now = Date.now()) {
-      const session: SessionRecord = { ...input, id: randomId(), expiresAt: now + SESSION_MS };
-      await sessions.insertOne({ ...session, _id: session.id });
+      const session: UserSession = { ...input, id: randomId(), expiresAt: now + SESSION_MS };
+      await users.updateOne(
+        { _id: session.personId },
+        {
+          $setOnInsert: { ...accountInsert, name: "", role: "developer" },
+          $push: { sessions: session },
+        },
+        { upsert: true },
+      );
       return session;
     },
     async session(id, now = Date.now()) {
-      const doc = await sessions.findOne({ _id: id });
-      if (!doc) return null;
-      if (doc.expiresAt <= now) {
-        await sessions.deleteOne({ _id: id });
+      const doc = await users.findOne({ "sessions.id": id });
+      const found = doc?.sessions.find((item) => item.id === id);
+      if (!doc || !found) return null;
+      if (found.expiresAt <= now) {
+        await users.updateOne({ _id: doc._id }, { $pull: { sessions: { id } } });
         return null;
       }
-      return { id: doc._id, kind: doc.kind, personId: doc.personId, githubLogin: doc.githubLogin, expiresAt: doc.expiresAt };
+      return found;
     },
     async deleteSession(id) {
-      await sessions.deleteOne({ _id: id });
+      await users.updateOne({ "sessions.id": id }, { $pull: { sessions: { id } } });
     },
     async savePending(next) {
       await pending.updateOne({ _id: next.id }, { $set: { state: next.state, expiresAt: next.expiresAt } }, { upsert: true });

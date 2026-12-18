@@ -19,7 +19,21 @@ import { createMemoryStore, type PendingQuestion, type RoomStore, type StoredCre
 
 type Cached = { client: MongoClient; uri: string };
 
-const globalCache = globalThis as { __zelezoMongo?: Cached };
+const globalCache = globalThis as { __zelezoMongo?: Cached & { ready?: Promise<void> } };
+
+/** Collections the document model replaced. Dropped after a one-time fold so they cannot be read back in. */
+const RETIRED_COLLECTIONS = [
+  "people",
+  "roomEvents",
+  "turns",
+  "agentSessions",
+  "pendingQuestions",
+  "providerCredentials",
+  "apiTokens",
+  "health",
+  "directory",
+  "sessions",
+] as const;
 
 export async function mongoDb(uri: string) {
   if (!globalCache.__zelezoMongo || globalCache.__zelezoMongo.uri !== uri) {
@@ -27,7 +41,16 @@ export async function mongoDb(uri: string) {
     await client.connect();
     globalCache.__zelezoMongo = { client, uri };
   }
-  return globalCache.__zelezoMongo.client.db("zelezo");
+  const cached = globalCache.__zelezoMongo;
+  const database = cached.client.db("zelezo");
+  if (!cached.ready) {
+    cached.ready = prepareDatabase(database).catch((error: unknown) => {
+      cached.ready = undefined;
+      throw error;
+    });
+  }
+  await cached.ready;
+  return database;
 }
 
 function stripId<T extends { id?: string }>(doc: (T & { _id?: unknown }) | null): T | null {
@@ -52,12 +75,12 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
   const projects = database.collection<ProjectDocument>("projects");
   await Promise.all([
     users.createIndex({ "tokens.tokenHash": 1 }),
+    users.createIndex({ "sessions.id": 1 }),
+    users.createIndex({ githubLogin: 1 }, { unique: true, partialFilterExpression: { githubLogin: { $type: "string" } } }),
     tasks.createIndex({ assigneeIds: 1 }),
     tasks.createIndex({ "participants.userId": 1 }),
     tasks.createIndex({ "participants.logs.sessionId": 1 }),
   ]);
-  await migrateRelational(database, users, tasks, projects);
-
   async function updateTask(taskId: string, projectId: string, at: string, change: (doc: TaskDocument) => void): Promise<TaskDocument> {
     const existing = (await tasks.findOne({ _id: taskId })) ?? emptyTask({ id: taskId, projectId, at });
     change(existing);
@@ -133,7 +156,17 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
         await users.updateOne(
           { _id: credential.ownerPersonId },
           {
-            $setOnInsert: { name: "", role: "developer", email: null, memberships: [], tokens: [] },
+            $setOnInsert: {
+              name: "",
+              role: "developer",
+              email: null,
+              githubLogin: null,
+              memberships: [],
+              tokens: [],
+              cursorKey: null,
+              cursorAgentIds: [],
+              sessions: [],
+            },
             $push: { credentials: { ...credential } },
           },
           { upsert: true },
@@ -169,7 +202,17 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
       await users.updateOne(
         { _id: token.personId },
         {
-          $setOnInsert: { name: "", role: "developer", email: null, memberships: [], credentials: [] },
+          $setOnInsert: {
+            name: "",
+            role: "developer",
+            email: null,
+            githubLogin: null,
+            memberships: [],
+            credentials: [],
+            cursorKey: null,
+            cursorAgentIds: [],
+            sessions: [],
+          },
           $push: { tokens: { ...token, scopes: [...token.scopes] } },
         },
         { upsert: true },
@@ -223,7 +266,14 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
               email: person.email,
               memberships: person.memberships,
             },
-            $setOnInsert: { credentials: [], tokens: [] },
+            $setOnInsert: {
+              credentials: [],
+              tokens: [],
+              githubLogin: null,
+              cursorKey: null,
+              cursorAgentIds: [],
+              sessions: [],
+            },
           },
           { upsert: true },
         );
@@ -243,8 +293,166 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
       const docs = await tasks.find({}).toArray();
       return docs.flatMap((doc) => asArray(doc.questions).map((question) => ({ ...question, choices: [...asArray(question.choices)] })));
     },
+    async loadCursorKeys() {
+      const docs = await users.find({ cursorKey: { $ne: null } }).toArray();
+      return docs.flatMap((user) => (user.cursorKey ? [{ personId: user._id, ...user.cursorKey }] : []));
+    },
+    async saveCursorKey(personId, sealed) {
+      await users.updateOne(
+        { _id: personId },
+        {
+          $set: { cursorKey: sealed },
+          $setOnInsert: {
+            name: "",
+            role: "developer",
+            email: null,
+            githubLogin: null,
+            memberships: [],
+            credentials: [],
+            tokens: [],
+            cursorAgentIds: [],
+            sessions: [],
+          },
+        },
+        { upsert: true },
+      );
+    },
+    async loadCursorClaims() {
+      const docs = await users.find({ "cursorAgentIds.0": { $exists: true } }).toArray();
+      const owners: Record<string, string> = {};
+      for (const user of docs) {
+        for (const agentId of asArray(user.cursorAgentIds)) owners[agentId] = user._id;
+      }
+      return owners;
+    },
+    async saveCursorClaims(owners) {
+      const byPerson = new Map<string, string[]>();
+      for (const [agentId, personId] of Object.entries(owners)) {
+        const list = byPerson.get(personId) ?? [];
+        list.push(agentId);
+        byPerson.set(personId, list);
+      }
+      const ids = [...byPerson.keys()];
+      await users.updateMany({ _id: { $nin: ids } }, { $set: { cursorAgentIds: [] } });
+      for (const [personId, agentIds] of byPerson) {
+        await users.updateOne(
+          { _id: personId },
+          {
+            $set: { cursorAgentIds: agentIds },
+            $setOnInsert: {
+              name: "",
+              role: "developer",
+              email: null,
+              githubLogin: null,
+              memberships: [],
+              credentials: [],
+              tokens: [],
+              cursorKey: null,
+              sessions: [],
+            },
+          },
+          { upsert: true },
+        );
+      }
+    },
   };
 }
+
+async function prepareDatabase(database: ReturnType<MongoClient["db"]>): Promise<void> {
+  const users = database.collection<UserDocument>("users");
+  const tasks = database.collection<TaskDocument>("tasks");
+  const projects = database.collection<ProjectDocument>("projects");
+  await migrateRelational(database, users, tasks, projects);
+  await foldSeparateAuth(database, users);
+  const present = new Set((await database.listCollections().toArray()).map((item) => item.name));
+  await Promise.all(
+    RETIRED_COLLECTIONS.filter((name) => present.has(name)).map((name) => database.collection(name).drop()),
+  );
+  const now = Date.now();
+  await database.collection("oauth_pending").deleteMany({ expiresAt: { $lte: now } });
+  await users.updateMany({}, { $pull: { sessions: { expiresAt: { $lte: now } } } });
+}
+
+async function foldSeparateAuth(
+  database: ReturnType<MongoClient["db"]>,
+  users: Collection<UserDocument>,
+): Promise<void> {
+  const present = new Set((await database.listCollections().toArray()).map((item) => item.name));
+  if (present.has("directory")) {
+    const docs = await database.collection<DirectoryRow>("directory").find({}).toArray();
+    for (const doc of docs) {
+      const personId = String(doc.personId || doc._id || "");
+      const githubLogin = String(doc.githubLogin || doc._id || "").trim().toLowerCase();
+      if (!personId || !githubLogin) continue;
+      await users.updateOne(
+        { _id: personId },
+        {
+          $set: { githubLogin, name: doc.name || githubLogin, role: doc.role || "developer" },
+          $setOnInsert: {
+            email: null,
+            memberships: [],
+            credentials: [],
+            tokens: [],
+            cursorKey: null,
+            cursorAgentIds: [],
+            sessions: [],
+          },
+        },
+        { upsert: true },
+      );
+    }
+  }
+  if (present.has("sessions")) {
+    const docs = await database.collection<AuthSessionRow>("sessions").find({}).toArray();
+    const now = Date.now();
+    for (const doc of docs) {
+      const personId = String(doc.personId || "");
+      if (!personId || (typeof doc.expiresAt === "number" && doc.expiresAt <= now)) continue;
+      const session = {
+        id: String(doc._id),
+        kind: doc.kind === "admin" ? "admin" : "user",
+        personId,
+        githubLogin: doc.githubLogin ?? null,
+        expiresAt: typeof doc.expiresAt === "number" ? doc.expiresAt : now,
+      } as const;
+      await users.updateOne(
+        { _id: personId },
+        {
+          $setOnInsert: {
+            name: "",
+            role: "developer",
+            email: null,
+            githubLogin: null,
+            memberships: [],
+            credentials: [],
+            tokens: [],
+            cursorKey: null,
+            cursorAgentIds: [],
+            sessions: [],
+          },
+        },
+        { upsert: true },
+      );
+      await users.updateOne({ _id: personId, "sessions.id": { $ne: session.id } }, { $push: { sessions: session } });
+    }
+  }
+}
+
+type DirectoryRow = {
+  _id?: unknown;
+  personId?: string;
+  githubLogin?: string;
+  name?: string;
+  role?: UserDocument["role"];
+};
+
+type AuthSessionRow = {
+  _id?: unknown;
+  personId?: string;
+  kind?: string;
+  githubLogin?: string | null;
+  expiresAt?: number;
+};
 
 async function migrateRelational(
   database: ReturnType<MongoClient["db"]>,

@@ -6,6 +6,7 @@ import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
 import { canAnswerQuestion, canCreateTasks } from "@/lib/domain/lookup";
 import { ActivityFeed } from "./ActivityFeed";
 import { AgentPanel } from "./AgentPanel";
+import { ConnectCursorKey } from "./ConnectCursorKey";
 import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { QuestionList } from "./QuestionList";
@@ -100,6 +101,16 @@ export function ProjectRoom() {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {seat && seated && snapshot ? (
+        <ConnectCursorKey
+          person={seated}
+          connected={snapshot.cursorSync.connectedPersonIds.includes(seat)}
+          canAct={canAct}
+          onConnect={(apiKey) => send({ type: "connect_cursor", apiKey })}
+          onDisconnect={() => send({ type: "disconnect_cursor" })}
+        />
       ) : null}
 
       <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">

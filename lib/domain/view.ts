@@ -20,7 +20,7 @@ export function viewFor(snapshot: Snapshot, personId: string): Snapshot {
       tokens: [],
       liveAgents: [],
       cursorUsage: { accounts: [], lastSyncedAt: null },
-      cursorSync: { ...snapshot.cursorSync, connectedPersonIds: [], lastError: null },
+      cursorSync: { ...snapshot.cursorSync, connectedPersonIds: [], keys: [], lastError: null },
     };
   }
   if (person.role === "admin" || person.role === "pm") return snapshot;
@@ -46,6 +46,7 @@ export function viewFor(snapshot: Snapshot, personId: string): Snapshot {
     cursorSync: {
       ...snapshot.cursorSync,
       connectedPersonIds: snapshot.cursorSync.connectedPersonIds.filter((id) => id === personId),
+      keys: snapshot.cursorSync.keys.filter((item) => item.personId === personId),
       lastError: null,
     },
   };

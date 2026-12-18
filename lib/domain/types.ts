@@ -210,6 +210,13 @@ export type CursorAccountBudget = {
   error: string | null;
 };
 
+/** Whether the Cursor key stored on a user document can be opened and accepted by Cursor. */
+export type CursorKeyStatus = {
+  personId: string;
+  state: "missing" | "unreadable" | "healthy" | "invalid";
+  detail: string | null;
+};
+
 export type Snapshot = RoomState & {
   activity: Record<string, string>;
   presence: Presence[];
@@ -226,8 +233,10 @@ export type Snapshot = RoomState & {
   cursorSync: {
     /** True if any developer key or shared CLOUD_AGENTS_API_KEY is connected. */
     configured: boolean;
-    /** personIds who have connected their own Cursor API key (keys never leave the server). */
+    /** personIds who have a Cursor API key loaded from their user document (keys never leave the server). */
     connectedPersonIds: string[];
+    /** Existence and health of each saved key. The plaintext never leaves the server. */
+    keys: CursorKeyStatus[];
     lastError: string | null;
     lastSyncedAt: string | null;
   };

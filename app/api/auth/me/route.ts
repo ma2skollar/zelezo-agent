@@ -11,11 +11,9 @@ export async function GET(request: Request): Promise<Response> {
   const room = await readyRoom();
   const person = room.snapshot().people.find((item) => item.id === session.personId);
   if (!person) return Response.json({ error: "Sign in." }, { status: 401 });
-  const grokLinked = room.snapshot().credentials.some((item) => item.provider === "xai" && item.ownerPersonId === person.id);
   return Response.json({
     kind: session.kind,
     githubLogin: session.githubLogin,
-    grokLinked,
     person: { id: person.id, name: person.name, role: person.role },
   });
 }

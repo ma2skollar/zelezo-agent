@@ -31,8 +31,8 @@ The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the
 
 1. Sit as Lena (PM), Tom, or Sara (developers). That seat is this laptop.
 2. As Sara or Tom, connect your own Cursor API key under **Live from Cursor**. The room polls your account and lists your `bc-…` agents.
-3. Read the client request and the four tasks. Assign a task to a person and a live Cursor agent from the pull.
-4. As PM, add a task and assign it to anyone. Developers can only assign themselves and their own live agents.
+3. Read the client request and the four tasks. Assign a task to a person and either a live Cursor agent or **New Grok Build agent**. Assigning sends the task prompt to Grok Build (follow-up run or create).
+4. As PM, add a task and assign it to anyone. Developers can only assign themselves and their own live agents. Open **Budget** to see Grok Build usage plus proxy spend.
 5. Open the same URL on another laptop, pick another seat, and watch the board move.
 
 ## Event schema
@@ -79,8 +79,9 @@ components/project the board, live agents, questions, presence
 ## P1 (Emails + Budget)
 
 - **Emails** tab: multi-address project inbox, filters, create/link/triage from a thread.
-- **Budget** tab: project and per-developer token spend vs limits. Spend comes only from live model turns (starts at zero).
+- **Budget** tab: project and per-developer token spend vs limits. Spend merges Grok Build usage (Cursor usage API on sync) with proxy/in-app/ingest turns (starts at zero).
 - **Activity** is live only — no seeded event history. Agents stay live Cursor pulls only.
+- Assigning a live agent sends the task prompt to Grok Build (`POST …/runs`). **New Grok Build agent** creates one (`POST /v1/agents`); set `CLOUD_AGENT_REPOSITORY` when the agent should open a repo.
 
 ## Where the next branch starts
 

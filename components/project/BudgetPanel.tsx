@@ -39,7 +39,8 @@ export function BudgetPanel({ room, person }: { room: Snapshot; person: Person |
     <section aria-label="Budget" className="min-w-0">
       <h2 className="font-display text-3xl">Budget</h2>
       <p className="mt-1 max-w-2xl text-sm text-muted">
-        Token spend comes from live model turns on this project (proxy, in-app runs, and ingest). Nothing is seeded.
+        Token spend comes from Grok Build agent usage (synced from Cursor) plus proxy, in-app, and ingest turns. Nothing is
+        seeded.
       </p>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         {canManage(person) ? <Meter label={room.project.client} spent={projectSpent} limit={room.project.tokenLimit} /> : null}

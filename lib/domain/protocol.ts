@@ -15,7 +15,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     taskId: z.string().trim().min(1).max(80),
     assigneeId: z.string().trim().min(1).max(40),
     assigneeIds: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
-    agentId: z.string().trim().min(1).max(40).nullable(),
+    agentId: z.string().trim().min(1).max(80).nullable(),
   }),
   z.object({
     type: z.literal("answer"),

@@ -74,20 +74,22 @@ test("a developer cannot create tasks or assign someone else", () => {
   assert.equal(extra.ok, false);
 });
 
-test("assigning a Cursor agent requires it in the live pull", async () => {
+test("assigning a Cursor agent requires it in the live pull and sends a Grok Build follow-up", async () => {
   const room = createRoom({
     autostart: false,
     env: {},
     cursorClient: null,
     cursorPollMs: 60_000,
   });
+  const followUps: unknown[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(_input);
     const headers = init?.headers as { authorization?: string } | undefined;
     const header = String(headers?.authorization ?? "");
     const decoded = Buffer.from(header.replace(/^Basic\s+/i, ""), "base64").toString("utf8");
     const key = decoded.split(":")[0] ?? "";
-    if (String(_input).includes("/v1/agents?") && !String(_input).includes("/runs/")) {
+    if (url.includes("/v1/agents?") && !url.includes("/runs") && !url.includes("/usage")) {
       const items =
         key === "sara-key"
           ? [
@@ -103,6 +105,28 @@ test("assigning a Cursor agent requires it in the live pull", async () => {
             ]
           : [];
       return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (init?.method === "POST" && url.includes("/v1/agents/bc-sara-1/runs")) {
+      followUps.push(JSON.parse(String(init.body)));
+      return new Response(
+        JSON.stringify({
+          id: "run-follow",
+          agentId: "bc-sara-1",
+          status: "RUNNING",
+          createdAt: "2026-12-18T12:06:00.000Z",
+          updatedAt: "2026-12-18T12:06:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 0 },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
     }
     return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
@@ -130,6 +154,138 @@ test("assigning a Cursor agent requires it in the live pull", async () => {
     });
     assert.equal(linked.ok, true);
     assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, "bc-sara-1");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(followUps.length, 1);
+    assert.match(String((followUps[0] as { prompt: { text: string } }).prompt.text), /reply drafts/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("assigning __new__ creates a Grok Build agent and links it", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: { CLOUD_AGENT_REPOSITORY: "https://github.com/example/repo" },
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  const creates: unknown[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(_input);
+    if (url.includes("/v1/agents?") && !url.includes("/runs") && !url.includes("/usage")) {
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (init?.method === "POST" && url.endsWith("/v1/agents")) {
+      creates.push(JSON.parse(String(init.body)));
+      return new Response(
+        JSON.stringify({
+          agent: {
+            id: "bc-created-1",
+            name: "Reply drafts",
+            status: "ACTIVE",
+            url: "https://cursor.com/agents/bc-created-1",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+            latestRunId: "run-created",
+          },
+          run: {
+            id: "run-created",
+            agentId: "bc-created-1",
+            status: "CREATING",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: { inputTokens: 100, outputTokens: 40, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 140 },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: "sara" });
+    room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
+    const launched = room.handle("sara-laptop", {
+      type: "assign",
+      taskId: "reply-drafts",
+      assigneeId: "sara",
+      agentId: "__new__",
+    });
+    assert.equal(launched.ok, true);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(creates.length, 1);
+    assert.equal((creates[0] as { repos: Array<{ url: string }> }).repos[0]?.url, "https://github.com/example/repo");
+    assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, "bc-created-1");
+    assert.equal(room.snapshot().liveAgents.some((agent) => agent.id === "bc-created-1"), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Cursor usage sync fills the Budget token spend", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL) => {
+    const url = String(_input);
+    if (url.includes("/v1/agents?") && !url.includes("/runs") && !url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-sara-1",
+              name: "Sara reply drafts",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-sara-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: {
+            inputTokens: 1200,
+            outputTokens: 300,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens: 1500,
+          },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: "sara" });
+    room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
+    await room.syncCursor();
+    assert.equal(room.snapshot().tokenSpend.sara, 1500);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { canAssign, liveAgentName, peopleNames } from "@/lib/domain/lookup";
+import { canAssign, liveAgentName, NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
 import type { CredentialView, LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
@@ -268,14 +268,15 @@ function TaskCard({
               className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
             >
               <option value="">No agent</option>
+              <option value={NEW_CURSOR_AGENT}>New Grok Build agent</option>
               {ownedAgents.map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name} ({agent.id.slice(0, 12)}…)
                 </option>
               ))}
             </select>
-            {liveAgents.length === 0 ? (
-              <p className="text-xs text-muted">Connect a Cursor API key to assign a live agent.</p>
+            {room.cursorSync.connectedPersonIds.length === 0 && !room.cursorSync.configured ? (
+              <p className="text-xs text-muted">Connect a Cursor API key to assign or launch a Grok Build agent.</p>
             ) : null}
           </div>
           <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`Assign ${task.title}`}>

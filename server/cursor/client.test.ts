@@ -48,3 +48,80 @@ test("pullLiveAgents maps Cursor list + run status and owners", async () => {
   assert.equal(live[0]?.runStatus, "RUNNING");
   assert.equal(calls.some((url) => url.includes("/v1/agents?")), true);
 });
+
+test("createAgent, createRun, and getUsage hit the Cloud Agents API", async () => {
+  const posts: Array<{ url: string; body: unknown }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (init?.method === "POST" && url.endsWith("/v1/agents")) {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(
+        JSON.stringify({
+          agent: {
+            id: "bc-new-1",
+            name: "Sort mail",
+            status: "ACTIVE",
+            url: "https://cursor.com/agents/bc-new-1",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+            latestRunId: "run-new",
+          },
+          run: {
+            id: "run-new",
+            agentId: "bc-new-1",
+            status: "CREATING",
+            createdAt: "2026-12-18T16:00:00.000Z",
+            updatedAt: "2026-12-18T16:00:00.000Z",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (init?.method === "POST" && url.includes("/runs")) {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(
+        JSON.stringify({
+          id: "run-2",
+          agentId: "bc-sara-1",
+          status: "RUNNING",
+          createdAt: "2026-12-18T16:01:00.000Z",
+          updatedAt: "2026-12-18T16:01:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: {
+            inputTokens: 10,
+            outputTokens: 5,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens: 15,
+          },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  const created = await client.createAgent({
+    prompt: "Do the task",
+    name: "Sort mail",
+    repositoryUrl: "https://github.com/example/repo",
+  });
+  assert.equal(created.agent.id, "bc-new-1");
+  assert.equal(created.run?.id, "run-new");
+  assert.equal((posts[0]?.body as { repos: Array<{ url: string }> }).repos[0]?.url, "https://github.com/example/repo");
+
+  const run = await client.createRun("bc-sara-1", "Follow up");
+  assert.equal(run.id, "run-2");
+  assert.equal((posts[1]?.body as { prompt: { text: string } }).prompt.text, "Follow up");
+
+  const usage = await client.getUsage("bc-sara-1");
+  assert.equal(usage.totalUsage.totalTokens, 15);
+});

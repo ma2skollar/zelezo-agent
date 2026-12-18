@@ -41,6 +41,7 @@ GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_
 2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
 3. Open **Account** to see who you are and to link Grok with an xAI API key.
 4. Connect a Cursor API key under **Agents**. The room polls that account and lists `bc-…` agents.
+5. Open **Budget** to see token use pulled from that Cursor account. A project manager sees every connected account. A developer sees their own.
 
 ## Event schema
 
@@ -81,13 +82,12 @@ server/mongo-store.ts  MongoDB store used when MONGODB_URI is set
 server/api.ts      transcripts, credentials, tokens, proxy, ingest, MCP
 app/api/realtime  Vercel Fluid WebSocket for the deployed site
 app/project/       the project view
-components/project the board, live agents, questions, presence
+components/project the board, live agents, budget, questions, presence
 ```
 
 ## Where the next branch starts
 
 - P1: project Emails tab (multi-address inbox) and email → task.
-- P1: budget / token overview from Grok Build usage.
 - Wire richer Cursor Cloud / Grok Build run detail into the board.
 - A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
 - The React room does not invent agents. It renders the live Cursor pull in the snapshot.

@@ -49,6 +49,31 @@ test("pullLiveAgents maps Cursor list + run status and owners", async () => {
   assert.equal(calls.some((url) => url.includes("/v1/agents?")), true);
 });
 
+test("getUsage reads totalUsage for one agent on the Cursor account", async () => {
+  const urls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    urls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        totalUsage: {
+          inputTokens: 10,
+          outputTokens: 4,
+          cacheWriteTokens: 2,
+          cacheReadTokens: 8,
+          totalTokens: 24,
+        },
+        runs: [],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  const usage = await client.getUsage("bc-sara-1");
+  assert.equal(usage.totalTokens, 24);
+  assert.equal(usage.inputTokens, 10);
+  assert.equal(urls[0], "https://api.cursor.com/v1/agents/bc-sara-1/usage");
+});
+
 test("sendRun steers a busy agent and follows up when the run is idle", async () => {
   const bodies: Array<{ url: string; method: string; body: string }> = [];
   const fetchImpl: typeof fetch = async (input, init) => {

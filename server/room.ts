@@ -8,6 +8,7 @@ import { initialRoom } from "../lib/domain/seed.ts";
 import type {
   AgentSession,
   CredentialView,
+  CursorAccountBudget,
   LiveCursorAgent,
   Person,
   RoomEvent,
@@ -27,7 +28,16 @@ import { cloudPromptFor, promptFor } from "./bridges/prompt.ts";
 import { completeWithProvider } from "./bridges/providers.ts";
 import { runWithSdkTools } from "./bridges/sdk.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
-import { createCursorClient, mergeLiveAgents, pullLiveAgents, type CursorClient, type CursorMessage } from "./cursor/client.ts";
+import {
+  addTokenUsage,
+  createCursorClient,
+  emptyTokenUsage,
+  mergeLiveAgents,
+  pullLiveAgents,
+  type CursorClient,
+  type CursorMessage,
+  type CursorTokenUsage,
+} from "./cursor/client.ts";
 import { turnsFromMessages, type CapturedTool, type ChatMessage } from "./llm-proxy.ts";
 import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
 import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
@@ -61,6 +71,8 @@ type RoomOptions = {
   secret?: string;
   cursorClient?: CursorClient | null;
   cursorPollMs?: number;
+  /** How often to re-read Cursor account usage when the agent list has not changed. */
+  usagePollMs?: number;
   initial?: RoomState;
 };
 
@@ -121,6 +133,9 @@ export function createRoom(options: RoomOptions = {}) {
   const remoteSeen: Record<string, number> = {};
   const cursorOwners: Record<string, string> = {};
   let liveAgents: LiveCursorAgent[] = [];
+  let cursorBudgets: CursorAccountBudget[] = [];
+  let cursorUsageAt: string | null = null;
+  const usageFresh = new Map<string, { signature: string; at: number }>();
   let cursorLastError: string | null = null;
   let cursorLastSyncedAt: string | null = null;
   let cursorPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -170,6 +185,10 @@ export function createRoom(options: RoomOptions = {}) {
         ...agent,
         ownerId: cursorOwners[agent.id] ?? agent.ownerId,
       })),
+      cursorUsage: {
+        accounts: cursorBudgets.map((account) => ({ ...account })),
+        lastSyncedAt: cursorUsageAt,
+      },
       cursorSync: {
         configured: hasCursorSources(),
         connectedPersonIds: [...personCursorKeys.keys()],
@@ -1139,20 +1158,80 @@ export function createRoom(options: RoomOptions = {}) {
     return task;
   }
 
+  async function accountUsage(
+    client: CursorClient,
+    agentIds: string[],
+  ): Promise<{ usage: CursorTokenUsage; agentCount: number; error: string | null }> {
+    let usage = emptyTokenUsage();
+    let agentCount = 0;
+    let error: string | null = null;
+    for (const agentId of agentIds) {
+      try {
+        usage = addTokenUsage(usage, await client.getUsage(agentId));
+        agentCount += 1;
+      } catch (failure) {
+        if (!error) error = failure instanceof Error ? failure.message.slice(0, 240) : "Usage could not be read.";
+      }
+    }
+    return { usage, agentCount, error };
+  }
+
+  async function refreshBudgets(
+    epoch: number,
+    sources: Array<{ personId: string | null; client: CursorClient; agentIds: string[] }>,
+  ): Promise<void> {
+    const interval = options.usagePollMs ?? 60_000;
+    const seen = new Set<string>();
+    const next: CursorAccountBudget[] = [];
+    const kept = new Set<string>();
+    for (const source of sources) {
+      const agentIds = source.agentIds.filter((id) => {
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      const key = source.personId ?? "shared";
+      kept.add(key);
+      const signature = agentIds.slice().sort().join("\n");
+      const fresh = usageFresh.get(key);
+      const previous = cursorBudgets.find((account) => account.personId === source.personId);
+      if (fresh && fresh.signature === signature && Date.now() - fresh.at < interval && previous) {
+        next.push(previous);
+        continue;
+      }
+      const pulled = await accountUsage(source.client, agentIds);
+      if (epoch !== syncEpoch) return;
+      next.push({ personId: source.personId, ...pulled.usage, agentCount: pulled.agentCount, error: pulled.error });
+      usageFresh.set(key, { signature, at: Date.now() });
+    }
+    if (epoch !== syncEpoch) return;
+    for (const key of [...usageFresh.keys()]) {
+      if (!kept.has(key)) usageFresh.delete(key);
+    }
+    cursorBudgets = next;
+    cursorUsageAt = now();
+  }
+
   async function syncCursor(): Promise<void> {
     const epoch = ++syncEpoch;
     if (!hasCursorSources()) {
       liveAgents = [];
+      cursorBudgets = [];
+      cursorUsageAt = null;
+      usageFresh.clear();
       cursorLastError = null;
       emit();
       return;
     }
     const batches: LiveCursorAgent[][] = [];
+    const sources: Array<{ personId: string | null; client: CursorClient; agentIds: string[] }> = [];
     const errors: string[] = [];
     for (const [personId, key] of personCursorKeys) {
       try {
         const client = createCursorClient(key);
-        batches.push(await pullLiveAgents(client, cursorOwners, personId));
+        const batch = await pullLiveAgents(client, cursorOwners, personId);
+        batches.push(batch);
+        sources.push({ personId, client, agentIds: batch.map((agent) => agent.id) });
       } catch (error) {
         const who = state.people.find((person) => person.id === personId)?.name ?? personId;
         errors.push(`${who}: ${error instanceof Error ? error.message : "sync failed"}`);
@@ -1160,7 +1239,9 @@ export function createRoom(options: RoomOptions = {}) {
     }
     if (sharedCursorClient) {
       try {
-        batches.push(await pullLiveAgents(sharedCursorClient, cursorOwners, null));
+        const batch = await pullLiveAgents(sharedCursorClient, cursorOwners, null);
+        batches.push(batch);
+        sources.push({ personId: null, client: sharedCursorClient, agentIds: batch.map((agent) => agent.id) });
       } catch (error) {
         errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
       }
@@ -1177,6 +1258,9 @@ export function createRoom(options: RoomOptions = {}) {
     if (epoch !== syncEpoch) return;
     cursorLastError = errors.length > 0 ? errors.join(" · ") : null;
     cursorLastSyncedAt = now();
+    emit();
+    await refreshBudgets(epoch, sources);
+    if (epoch !== syncEpoch) return;
     emit();
   }
 

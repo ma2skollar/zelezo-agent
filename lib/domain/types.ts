@@ -185,6 +185,19 @@ export type LiveCursorAgent = {
   ownerId: string | null;
 };
 
+/** Sum of GET /v1/agents/{id}/usage for the agents on one Cursor API key. */
+export type CursorAccountBudget = {
+  /** Null is the optional shared team key. */
+  personId: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  agentCount: number;
+  error: string | null;
+};
+
 export type Snapshot = RoomState & {
   activity: Record<string, string>;
   presence: Presence[];
@@ -193,6 +206,11 @@ export type Snapshot = RoomState & {
   tokens: TokenView[];
   /** Aggregated live pull from each developer's connected Cursor API key (and optional shared key). */
   liveAgents: LiveCursorAgent[];
+  /** Token use pulled from each connected Cursor account (one row per API key). */
+  cursorUsage: {
+    accounts: CursorAccountBudget[];
+    lastSyncedAt: string | null;
+  };
   cursorSync: {
     /** True if any developer key or shared CLOUD_AGENTS_API_KEY is connected. */
     configured: boolean;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { isUuid, taskId, userId } from "../lib/domain/ids.ts";
+import { viewFor } from "../lib/domain/view.ts";
 import { createBridges } from "./bridges/index.ts";
 import { createRoom } from "./room.ts";
 
@@ -390,6 +391,89 @@ test("the owner and the project manager can read an agent conversation", async (
     if (owner.ok) assert.equal(owner.messages[1]?.text, "Here is the draft.");
     const manager = await room.agentConversation(userId.lena, "bc-sara-1");
     assert.equal(manager.ok, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Budget sums usage from each person's Cursor account", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+    usagePollMs: 0,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = init?.headers as { authorization?: string } | undefined;
+    const key = Buffer.from(String(headers?.authorization ?? "").replace(/^Basic\s+/i, ""), "base64")
+      .toString("utf8")
+      .split(":")[0];
+    if (url.endsWith("/usage")) {
+      const totalTokens = key === "sara-key" ? 24 : 7;
+      return new Response(
+        JSON.stringify({
+          totalUsage: {
+            inputTokens: totalTokens - 4,
+            outputTokens: 4,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens,
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/v1/agents?")) {
+      const items =
+        key === "sara-key"
+          ? [
+              {
+                id: "bc-sara-1",
+                name: "Sara reply drafts",
+                status: "ACTIVE",
+                url: "https://cursor.com/agents/bc-sara-1",
+                createdAt: "2026-12-18T12:00:00.000Z",
+                updatedAt: "2026-12-18T12:05:00.000Z",
+                latestRunId: null,
+              },
+            ]
+          : [
+              {
+                id: "bc-tom-1",
+                name: "Tom sort mail",
+                status: "IDLE",
+                url: "https://cursor.com/agents/bc-tom-1",
+                createdAt: "2026-12-18T11:00:00.000Z",
+                updatedAt: "2026-12-18T11:30:00.000Z",
+                latestRunId: null,
+              },
+            ];
+      return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: userId.sara });
+    room.handle("tom-laptop", { type: "join", personId: userId.tom });
+    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
+    assert.equal(room.handle("tom-laptop", { type: "connect_cursor", apiKey: "tom-key" }).ok, true);
+    await room.syncCursor();
+    const snap = room.snapshot();
+    const sara = snap.cursorUsage.accounts.find((account) => account.personId === userId.sara);
+    const tom = snap.cursorUsage.accounts.find((account) => account.personId === userId.tom);
+    assert.equal(sara?.totalTokens, 24);
+    assert.equal(sara?.inputTokens, 20);
+    assert.equal(sara?.agentCount, 1);
+    assert.equal(tom?.totalTokens, 7);
+    const developer = viewFor(snap, userId.sara);
+    assert.deepEqual(
+      developer.cursorUsage.accounts.map((account) => account.personId),
+      [userId.sara],
+    );
   } finally {
     globalThis.fetch = originalFetch;
   }

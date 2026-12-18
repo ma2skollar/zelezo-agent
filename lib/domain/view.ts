@@ -19,6 +19,7 @@ export function viewFor(snapshot: Snapshot, personId: string): Snapshot {
       credentials: [],
       tokens: [],
       liveAgents: [],
+      cursorUsage: { accounts: [], lastSyncedAt: null },
       cursorSync: { ...snapshot.cursorSync, connectedPersonIds: [], lastError: null },
     };
   }
@@ -38,6 +39,10 @@ export function viewFor(snapshot: Snapshot, personId: string): Snapshot {
     credentials: snapshot.credentials.filter((item) => item.ownerPersonId === personId || item.ownerPersonId === null),
     tokens: snapshot.tokens.filter((item) => item.personId === personId),
     liveAgents: snapshot.liveAgents.filter((agent) => agent.ownerId === personId),
+    cursorUsage: {
+      ...snapshot.cursorUsage,
+      accounts: snapshot.cursorUsage.accounts.filter((account) => account.personId === personId),
+    },
     cursorSync: {
       ...snapshot.cursorSync,
       connectedPersonIds: snapshot.cursorSync.connectedPersonIds.filter((id) => id === personId),

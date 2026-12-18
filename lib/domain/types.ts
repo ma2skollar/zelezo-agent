@@ -9,6 +9,11 @@ export type EventType =
 
 export type TaskStatus = "up_next" | "in_progress" | "needs_input" | "done";
 
+export type PersonRole = "admin" | "pm" | "developer";
+
+/** Every coding agent in the room runs on Grok Build (cloud). */
+export type AgentRuntime = "grok_build";
+
 export type RoomEvent = {
   id: string;
   type: EventType;
@@ -34,15 +39,16 @@ export type Project = {
 export type Person = {
   id: string;
   name: string;
+  role: PersonRole;
 };
-
-export type AgentRuntime = "grok" | "claude" | "opencode";
 
 export type Agent = {
   id: string;
   name: string;
   ownerId: string;
   runtime: AgentRuntime;
+  /** Optional deep link into the Grok Build / Cursor Cloud agent run. */
+  runUrl?: string | null;
 };
 
 export type Task = {

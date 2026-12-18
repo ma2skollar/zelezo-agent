@@ -1,4 +1,4 @@
-import type { Agent, Person, RoomState, Task } from "./types.ts";
+import type { Agent, Person, RoomEvent, RoomState, Task, TaskStatus } from "./types.ts";
 
 export function personName(people: Person[], id: string | null | undefined): string {
   if (!id) return "Unassigned";
@@ -25,4 +25,64 @@ export function currentTask(tasks: Task[], agentId: string): Task | null {
     [...tasks].reverse().find((task) => task.agentId === agentId) ??
     null
   );
+}
+
+/** When the agent's current run entered in_progress or needs_input (ISO), if still active. */
+export function agentRunStartedAt(events: RoomEvent[], agentId: string, task: Task | null): string | null {
+  if (!task || (task.status !== "in_progress" && task.status !== "needs_input")) return null;
+  let started: string | null = null;
+  for (const event of events) {
+    if (event.taskId !== task.id) continue;
+    if (event.type === "status_changed" && event.status === task.status) {
+      started = event.at;
+    }
+    if (event.type === "task_assigned" && event.agentId === agentId && task.status === "in_progress") {
+      started = started ?? event.at;
+    }
+  }
+  return started;
+}
+
+export function agentRunStatus(task: Task | null): TaskStatus | "idle" {
+  if (!task) return "idle";
+  if (task.status === "in_progress" || task.status === "needs_input" || task.status === "done") return task.status;
+  return "idle";
+}
+
+export function formatDuration(startedAt: string | null, nowMs: number): string | null {
+  if (!startedAt) return null;
+  const started = Date.parse(startedAt);
+  if (Number.isNaN(started)) return null;
+  const seconds = Math.max(0, Math.floor((nowMs - started) / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${rest}s`;
+  return `${rest}s`;
+}
+
+export function canCreateTasks(role: Person["role"] | undefined): boolean {
+  return role === "admin" || role === "pm";
+}
+
+export function canAssign(
+  actor: Person | undefined,
+  assigneeId: string,
+  agentId: string | null,
+  agents: Agent[],
+): boolean {
+  if (!actor) return false;
+  if (actor.role === "admin" || actor.role === "pm") return true;
+  if (actor.role !== "developer") return false;
+  if (assigneeId !== actor.id) return false;
+  if (!agentId) return true;
+  const agent = agents.find((item) => item.id === agentId);
+  return Boolean(agent && agent.ownerId === actor.id);
+}
+
+export function canAnswerQuestion(actor: Person | undefined, questionPersonId: string): boolean {
+  if (!actor) return false;
+  if (actor.role === "admin" || actor.role === "pm") return true;
+  return actor.id === questionPersonId;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { isLaunchFailure } from "@/lib/domain/dispatch";
 import { canAssign, liveAgentName, NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
@@ -217,14 +217,12 @@ function TaskCard({
         ? "Send to Grok Build"
         : "Assign person only";
 
-  useEffect(() => {
-    if (!pending) return;
+  // Resolve pending from the latest snapshot/error during render (not an effect).
+  if (pending) {
     if (roomError) {
       setPending(false);
       setLocalNote(roomError);
-      return;
-    }
-    if (launching && task.agentId && task.agentId !== NEW_CURSOR_AGENT) {
+    } else if (launching && task.agentId && task.agentId !== NEW_CURSOR_AGENT) {
       setPending(false);
       setLocalNote(`Linked ${liveAgentName(liveAgents, task.agentId)}.`);
     } else if (!launching && !sendingExisting && task.assigneeId === assigneeId) {
@@ -233,7 +231,7 @@ function TaskCard({
       setPending(false);
       setLocalNote(`Linked ${liveAgentName(liveAgents, task.agentId)}.`);
     }
-  }, [pending, roomError, task.agentId, task.assigneeId, launching, sendingExisting, agentId, assigneeId, liveAgents]);
+  }
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>

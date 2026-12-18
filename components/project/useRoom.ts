@@ -73,8 +73,11 @@ export function useRoom(seat: string | null) {
 
   useEffect(() => {
     if (!seat || !connected) return;
-    send({ type: "join", personId: seat });
-  }, [seat, connected, send]);
+    const socket = socketRef.current;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    // Join through the socket directly so this effect does not call setState via send().
+    socket.send(JSON.stringify({ type: "join", personId: seat } satisfies ClientMessage));
+  }, [seat, connected]);
 
   return { snapshot, connected, error, send };
 }

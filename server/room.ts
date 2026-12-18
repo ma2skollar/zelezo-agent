@@ -35,6 +35,7 @@ import {
   mergeLiveAgents,
   pullLiveAgents,
   type CursorClient,
+  type CursorMessage,
   type CursorTokenUsage,
 } from "./cursor/client.ts";
 import { turnsFromMessages, type CapturedTool, type ChatMessage } from "./llm-proxy.ts";
@@ -1067,6 +1068,37 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function canReadAgent(actorId: string, agentId: string): boolean {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!actor) return false;
+    if (actor.role === "pm" || actor.role === "admin") return true;
+    const ownerId = cursorOwners[agentId] ?? liveAgents.find((agent) => agent.id === agentId)?.ownerId ?? null;
+    if (ownerId === actorId) return true;
+    return state.tasks.some((task) => {
+      const linked =
+        task.agentId === agentId || sessions.some((session) => session.taskId === task.id && session.agentId === agentId);
+      return linked && canReadTask(actorId, task.id);
+    });
+  }
+
+  async function agentConversation(
+    actorId: string,
+    agentId: string,
+  ): Promise<{ ok: true; messages: CursorMessage[] } | { ok: false; message: string }> {
+    if (!state.people.some((person) => person.id === actorId)) return { ok: false, message: "Unknown seat." };
+    if (!liveAgents.some((agent) => agent.id === agentId)) {
+      return { ok: false, message: "That agent is not in the live Cursor list." };
+    }
+    if (!canReadAgent(actorId, agentId)) return { ok: false, message: "You cannot read that agent’s log." };
+    const client = cursorClientFor(agentId);
+    if (!client) return { ok: false, message: "Connect a Cursor API key before reading this log." };
+    try {
+      return { ok: true, messages: await client.getConversation(agentId) };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : "The log could not be loaded." };
+    }
+  }
+
   function handle(socketId: string, message: Extract<ClientMessage, { type: "instruct" }>): Promise<Result>;
   function handle(socketId: string, message: Exclude<ClientMessage, { type: "instruct" }>): Result;
   function handle(socketId: string, message: ClientMessage): Result | Promise<Result>;
@@ -1351,6 +1383,7 @@ export function createRoom(options: RoomOptions = {}) {
     },
     canReadTask,
     canReadPerson,
+    agentConversation,
     bindToken(tokenId: string, taskId: string): Result {
       const token = tokens.find((item) => item.id === tokenId && !item.revokedAt);
       const task = requireTask(taskId);

@@ -48,6 +48,13 @@ export type LiveCursorAgent = {
   ownerId: string | null;
 };
 
+/** One turn from the legacy conversation endpoint. Messages have no timestamps. */
+export type CursorMessage = {
+  id: string;
+  type: string;
+  text: string;
+};
+
 export type CreateCursorAgentInput = {
   prompt: string;
   name?: string;
@@ -86,6 +93,8 @@ export type CursorClient = {
   getUsage: (agentId: string) => Promise<CursorTokenUsage>;
   /** Follow-up (`steer` false) or steer into the active run (`steer` true). */
   sendRun: (agentId: string, text: string, steer: boolean) => Promise<{ delivery: string }>;
+  /** Full user and assistant history. v1 has no transcript route, so this reads `/v0/agents/{id}/conversation`. */
+  getConversation: (agentId: string) => Promise<CursorMessage[]>;
 };
 
 function authHeader(apiKey: string): string {
@@ -221,6 +230,21 @@ export function createCursorClient(
         { method: "POST", body: JSON.stringify(payload) },
       );
       return { delivery: data.delivery ?? data.run?.status ?? "sent" };
+    },
+    async getConversation(agentId) {
+      try {
+        const data = await request<{ messages?: Array<{ id?: string; type?: string; text?: string }> }>(
+          `/v0/agents/${encodeURIComponent(agentId)}/conversation`,
+        );
+        return (data.messages ?? []).flatMap((message, index) => {
+          const text = typeof message.text === "string" ? message.text.trim() : "";
+          if (!text) return [];
+          return [{ id: message.id?.trim() || `message-${index + 1}`, type: message.type?.trim() || "message", text }];
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith("Cursor API 404")) return [];
+        throw error;
+      }
     },
   };
 }

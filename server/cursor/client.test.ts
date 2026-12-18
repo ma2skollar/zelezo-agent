@@ -94,3 +94,31 @@ test("sendRun steers a busy agent and follows up when the run is idle", async ()
   assert.deepEqual(JSON.parse(bodies[0]?.body ?? "{}"), { prompt: { text: "Keep the rent folder" }, delivery: "steer" });
   assert.deepEqual(JSON.parse(bodies[1]?.body ?? "{}"), { prompt: { text: "Start the next batch" } });
 });
+
+test("getConversation reads the legacy transcript and treats a missing agent as empty", async () => {
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/bc-gone/conversation")) return new Response("missing", { status: 404 });
+    if (url.endsWith("/conversation")) {
+      return new Response(
+        JSON.stringify({
+          id: "bc-sara-1",
+          messages: [
+            { id: "m1", type: "user_message", text: "Draft the rent reply" },
+            { id: "m2", type: "assistant_message", text: "  " },
+            { id: "m3", type: "assistant_message", text: "Here is the draft." },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("missing", { status: 404 });
+  };
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  const messages = await client.getConversation("bc-sara-1");
+  assert.deepEqual(
+    messages.map((message) => message.text),
+    ["Draft the rent reply", "Here is the draft."],
+  );
+  assert.deepEqual(await client.getConversation("bc-gone"), []);
+});

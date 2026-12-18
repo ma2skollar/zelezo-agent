@@ -49,6 +49,7 @@ function isBoard(section: SectionId): section is TaskStatus {
 export function ProjectRoom({ personId, platformAdmin }: { personId: string; platformAdmin: boolean }) {
   const seat = personId;
   const [section, setSection] = useState<SectionId>("in_progress");
+  const [boardKey, setBoardKey] = useState(0);
   const { snapshot, connected, error, send } = useRoom(seat);
 
   const canAct = Boolean(connected && snapshot);
@@ -80,7 +81,17 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
   const nav = (
     <nav aria-label="Project" className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
       {boardSections.map((id) => (
-        <SectionButton key={id} id={id} label={sectionLabel[id]} count={counts[id]} selected={section === id} onSelect={setSection} />
+        <SectionButton
+          key={id}
+          id={id}
+          label={sectionLabel[id]}
+          count={counts[id]}
+          selected={section === id}
+          onSelect={(next) => {
+            setSection(next);
+            setBoardKey((value) => value + 1);
+          }}
+        />
       ))}
       <div className="mx-1 h-6 w-px shrink-0 self-center bg-line md:my-3 md:h-px md:w-auto" />
       {pageSections.map((item) => (
@@ -146,7 +157,7 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
           {!snapshot ? <p className="text-muted">Connecting to the room…</p> : null}
           {snapshot && isBoard(section) ? (
             <TaskCanvas
-              key={section}
+              key={`${section}:${boardKey}`}
               room={snapshot}
               seat={seat}
               section={section}

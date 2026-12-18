@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { taskId, userId } from "./ids.ts";
 import type { AgentSession, LiveCursorAgent, Question, Task } from "./types.ts";
-import { agentLeaves, combineSignals, leafSignal, liveRunSignal, personSignal, sessionSignal, taskSignal } from "./work.ts";
+import type { RoomEvent, Turn } from "./types.ts";
+import { agentLeaves, agentLogLines, combineSignals, leafSignal, liveRunSignal, personSignal, sessionSignal, taskSignal } from "./work.ts";
 
 function task(patch: Partial<Task> = {}): Task {
   return {
@@ -118,4 +119,49 @@ test("developer tiles follow that person's agents on the task", () => {
   assert.equal(personSignal(current, userId.sara, [], [], [sara]), "finished");
   assert.equal(personSignal(current, userId.tom, [session({ status: "waiting_input" })], [], [agent()]), "waiting");
   assert.equal(leafSignal(leaves[0]!, current.id, [], []), "finished");
+});
+
+test("an agent log prefers the Cursor conversation, then turns, then events", () => {
+  const turn = {
+    id: "turn-1",
+    sessionId: "session-1",
+    projectId: "lindenhof",
+    taskId: taskId.replyDrafts,
+    personId: userId.sara,
+    seq: 1,
+    role: "assistant",
+    content: "Drafted the rent reply.",
+    toolName: null,
+    toolCallId: null,
+    toolArgs: null,
+    toolResult: null,
+    model: "grok",
+    inputTokens: null,
+    outputTokens: null,
+    createdAt: "2026-12-18T09:00:00.000Z",
+  } satisfies Turn;
+  const event = {
+    id: "evt-1",
+    type: "agent_update",
+    at: "2026-12-18T09:01:00.000Z",
+    projectId: "lindenhof",
+    actorId: userId.sara,
+    body: "Still writing.",
+    taskId: taskId.replyDrafts,
+  } satisfies RoomEvent;
+  const conversation = agentLogLines(
+    [
+      { id: "m1", type: "user_message", text: "Draft the rent reply" },
+      { id: "m2", type: "assistant_message", text: "Here is the draft." },
+    ],
+    [turn],
+    [event],
+  );
+  assert.deepEqual(
+    conversation.map((line) => line.role),
+    ["User", "Agent"],
+  );
+  assert.equal(agentLogLines([], [turn], [event])[0]?.text, "Drafted the rent reply.");
+  assert.equal(agentLogLines([], [], [event])[0]?.text, "Still writing.");
+  assert.deepEqual(agentLogLines([{ id: "m", type: "note", text: "   " }], [], []), []);
 });

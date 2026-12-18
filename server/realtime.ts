@@ -6,7 +6,11 @@ import type { Room } from "./room.ts";
 
 const ROOM_PATHS = new Set(["/realtime", "/api/realtime"]);
 
-export function attachRealtime(server: Server, room: Room) {
+export function attachRealtime(
+  server: Server,
+  room: Room,
+  options?: { open?: (request: IncomingMessage) => Promise<{ personId: string } | null> },
+) {
   const wss = new WebSocketServer({ noServer: true });
 
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -27,8 +31,18 @@ export function attachRealtime(server: Server, room: Room) {
 
   server.on("upgrade", onUpgrade);
 
-  wss.on("connection", (ws) => {
-    bindRoomSocket(room, ws);
+  wss.on("connection", (ws, request: IncomingMessage) => {
+    if (!options?.open) {
+      bindRoomSocket(room, ws);
+      return;
+    }
+    void options.open(request).then((auth) => {
+      if (!auth || ws.readyState !== ws.OPEN) {
+        ws.close();
+        return;
+      }
+      bindRoomSocket(room, ws, { personId: auth.personId });
+    });
   });
 
   return {

@@ -8,13 +8,11 @@ export function PresenceBar({
   people,
   presence,
   seat,
-  onSit,
   layout = "row",
 }: {
   people: Person[];
   presence: Presence[];
   seat: string | null;
-  onSit: (personId: string) => void;
   layout?: "row" | "stack";
 }) {
   const online = presence.filter((person) => person.online).length;
@@ -26,12 +24,9 @@ export function PresenceBar({
         const here = presence.find((item) => item.personId === person.id)?.online ?? false;
         const mine = seat === person.id;
         return (
-          <button
+          <span
             key={person.id}
-            type="button"
-            aria-pressed={mine}
-            aria-label={mine ? `${person.name}, this laptop` : `${person.name}, ${roleLabel(person.role)}`}
-            onClick={() => onSit(person.id)}
+            aria-current={mine ? "true" : undefined}
             className={cn(
               "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-sm",
               layout === "stack" && "w-full",
@@ -42,7 +37,7 @@ export function PresenceBar({
             {person.name}
             <span className={cn("text-xs", mine ? "opacity-80" : "text-muted")}>{roleLabel(person.role)}</span>
             {mine ? <span className="text-xs opacity-80">You</span> : null}
-          </button>
+          </span>
         );
       })}
     </div>

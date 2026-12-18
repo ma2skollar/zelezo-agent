@@ -1,14 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { taskId, userId } from "../lib/domain/ids.ts";
-import type { Task, Turn } from "../lib/domain/types.ts";
+import type { Person, Task, Turn } from "../lib/domain/types.ts";
 import { bootRoom } from "./boot.ts";
 import { createMemoryStore } from "./store.ts";
+
+function member(id: string, name: string, role: Person["role"]): Person {
+  return { id, name, role, email: null, memberships: [{ projectId: "project", role }] };
+}
 
 test("a second boot replays tasks, turns, and credentials from the store", async () => {
   const store = createMemoryStore();
   const secret = "test-secret-key-32bytes-minimum";
   const first = await bootRoom({ ZELEZO_SECRET_KEY: secret }, { store, secret, autostart: false });
+  assert.equal(first.snapshot().people.length, 0);
+  first.ensurePerson(member(userId.lena, "Lena", "pm"));
+  first.ensurePerson(member(userId.tom, "Tom", "developer"));
+  first.ensurePerson(member(userId.sara, "Sara", "developer"));
   first.handle("lena-laptop", { type: "join", personId: userId.lena });
   const saved = first.saveCredential(userId.lena, {
     provider: "openai",

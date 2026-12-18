@@ -2,12 +2,14 @@ import { MongoClient, type Collection, type Filter } from "mongodb";
 import type { AgentSession, Person, Project, RoomEvent, Task, Turn } from "../lib/domain/types.ts";
 import {
   documentsFromRelational,
+  asArray,
   emptyTask,
   mergeTask,
   pageLogs,
   pushLog,
   putQuestion,
   putSession,
+  sessionsFrom,
   toTask,
   type ProjectDocument,
   type TaskDocument,
@@ -18,6 +20,15 @@ import { createMemoryStore, type PendingQuestion, type RoomStore, type StoredCre
 type Cached = { client: MongoClient; uri: string };
 
 const globalCache = globalThis as { __zelezoMongo?: Cached };
+
+export async function mongoDb(uri: string) {
+  if (!globalCache.__zelezoMongo || globalCache.__zelezoMongo.uri !== uri) {
+    const client = new MongoClient(uri);
+    await client.connect();
+    globalCache.__zelezoMongo = { client, uri };
+  }
+  return globalCache.__zelezoMongo.client.db("zelezo");
+}
 
 function stripId<T extends { id?: string }>(doc: (T & { _id?: unknown }) | null): T | null {
   if (!doc) return null;
@@ -35,12 +46,7 @@ function stripId<T extends { id?: string }>(doc: (T & { _id?: unknown }) | null)
  * - `projects` — the board, including its event log and shared keys
  */
 export async function createMongoStore(uri: string): Promise<RoomStore> {
-  if (!globalCache.__zelezoMongo || globalCache.__zelezoMongo.uri !== uri) {
-    const client = new MongoClient(uri);
-    await client.connect();
-    globalCache.__zelezoMongo = { client, uri };
-  }
-  const database = globalCache.__zelezoMongo.client.db("zelezo");
+  const database = await mongoDb(uri);
   const users = database.collection<UserDocument>("users");
   const tasks = database.collection<TaskDocument>("tasks");
   const projects = database.collection<ProjectDocument>("projects");
@@ -68,7 +74,7 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
     kind: "mongo",
     async loadEvents() {
       const docs = await projects.find({}).toArray();
-      return docs.flatMap((doc) => doc.events.map((event) => ({ ...event })));
+      return docs.flatMap((doc) => asArray(doc.events).map((event) => ({ ...event })));
     },
     async appendEvent(event) {
       await projects.updateOne(
@@ -89,9 +95,7 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
     },
     async loadSessions() {
       const docs = await tasks.find({}).toArray();
-      return docs.flatMap((doc) =>
-        doc.participants.flatMap((participant) => participant.sessions.map((session) => ({ ...session }))),
-      );
+      return docs.flatMap((doc) => sessionsFrom(doc));
     },
     async saveSession(session) {
       await updateTask(session.taskId, session.projectId, session.startedAt, (doc) => putSession(doc, session));
@@ -119,8 +123,8 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
     async loadCredentials() {
       const [userDocs, projectDocs] = await Promise.all([users.find({}).toArray(), projects.find({}).toArray()]);
       return [
-        ...userDocs.flatMap((user) => user.credentials.map((credential) => ({ ...credential }))),
-        ...projectDocs.flatMap((project) => project.sharedCredentials.map((credential) => ({ ...credential }))),
+        ...userDocs.flatMap((user) => asArray(user.credentials).map((credential) => ({ ...credential }))),
+        ...projectDocs.flatMap((project) => asArray(project.sharedCredentials).map((credential) => ({ ...credential }))),
       ];
     },
     async saveCredential(credential) {
@@ -158,7 +162,7 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
     },
     async loadTokens() {
       const docs = await users.find({}).toArray();
-      return docs.flatMap((user) => user.tokens.map((token) => ({ ...token, scopes: [...token.scopes] })));
+      return docs.flatMap((user) => asArray(user.tokens).map((token) => ({ ...token, scopes: [...asArray(token.scopes)] })));
     },
     async saveToken(token) {
       await users.updateMany({}, { $pull: { tokens: { id: token.id } } });
@@ -232,12 +236,12 @@ export async function createMongoStore(uri: string): Promise<RoomStore> {
         name: user.name,
         role: user.role,
         email: user.email,
-        memberships: user.memberships.map((membership) => ({ ...membership })),
+        memberships: asArray(user.memberships).map((membership) => ({ ...membership })),
       }));
     },
     async loadQuestions() {
       const docs = await tasks.find({}).toArray();
-      return docs.flatMap((doc) => doc.questions.map((question) => ({ ...question, choices: [...question.choices] })));
+      return docs.flatMap((doc) => asArray(doc.questions).map((question) => ({ ...question, choices: [...asArray(question.choices)] })));
     },
   };
 }

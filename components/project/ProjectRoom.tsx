@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore } from "react";
-import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
+import { useState } from "react";
 import { canAnswerQuestion } from "@/lib/domain/lookup";
 import type { TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
@@ -14,8 +13,6 @@ import { SetupPanel } from "./SetupPanel";
 import { TaskCanvas } from "./TaskCanvas";
 import { TranscriptPanel } from "./TranscriptPanel";
 import { useRoom } from "./useRoom";
-
-const SEAT_KEY = "zelezo-seat";
 
 const boardSections: TaskStatus[] = ["in_progress", "needs_input", "up_next", "done"];
 
@@ -42,45 +39,40 @@ const sectionLabel: Record<SectionId, string> = {
   setup: "Setup",
 };
 
-function readSeat(): string | null {
-  const fromUrl = new URLSearchParams(window.location.search).get("as");
-  const stored = window.sessionStorage.getItem(SEAT_KEY);
-  const next = fromUrl || stored;
-  return next && seatIds.has(next) ? next : null;
-}
-
-function emptySeat(): null {
-  return null;
-}
-
-function subscribeToSeat(onChange: () => void) {
-  window.addEventListener("zelezo-seat", onChange);
-  return () => window.removeEventListener("zelezo-seat", onChange);
-}
-
 function isBoard(section: SectionId): section is TaskStatus {
   return boardSections.includes(section as TaskStatus);
 }
 
-export function ProjectRoom() {
-  const seat = useSyncExternalStore(subscribeToSeat, readSeat, emptySeat);
+export function ProjectRoom({ personId, platformAdmin }: { personId: string; platformAdmin: boolean }) {
+  const seat = personId;
   const [section, setSection] = useState<SectionId>("in_progress");
   const { snapshot, connected, error, send } = useRoom(seat);
 
-  function sit(personId: string) {
-    window.sessionStorage.setItem(SEAT_KEY, personId);
-    const url = new URL(window.location.href);
-    url.searchParams.set("as", personId);
-    window.history.replaceState(null, "", url);
-    window.dispatchEvent(new Event("zelezo-seat"));
-  }
-
-  const canAct = Boolean(seat && connected && snapshot);
+  const canAct = Boolean(connected && snapshot);
   const seated = snapshot?.people.find((person) => person.id === seat);
+  const projectTitle = snapshot?.project.client || snapshot?.project.name || "Project";
   const counts = Object.fromEntries(boardSections.map((status) => [status, snapshot?.tasks.filter((task) => task.status === status).length ?? 0])) as Record<
     TaskStatus,
     number
   >;
+
+  const accountLinks = (
+    <div className="flex items-center gap-3 text-sm text-muted">
+      {platformAdmin ? (
+        <Link href="/admin" className="hover:text-foreground">
+          People
+        </Link>
+      ) : null}
+      <Link href="/account" className="hover:text-foreground">
+        Account
+      </Link>
+      <form action="/api/auth/logout" method="post">
+        <button type="submit" className="hover:text-foreground">
+          Sign out
+        </button>
+      </form>
+    </div>
+  );
 
   const nav = (
     <nav aria-label="Project" className="flex gap-1 overflow-x-auto md:flex-col md:overflow-visible">
@@ -101,18 +93,21 @@ export function ProjectRoom() {
           <Link href="/" className="text-sm text-muted">
             zelezo
           </Link>
-          <p className="mt-2 truncate font-medium leading-6">{snapshot?.project.client ?? "Hausverwaltung Lindenhof"}</p>
-          <p className="truncate text-sm text-muted">{snapshot?.project.name ?? "Email module"}</p>
+          <p className="mt-2 truncate font-medium leading-6">{projectTitle}</p>
+          {snapshot?.project.name && snapshot.project.name !== projectTitle ? (
+            <p className="truncate text-sm text-muted">{snapshot.project.name}</p>
+          ) : null}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2">{nav}</div>
         <div className="border-t border-line px-2 py-3">
-          <p className="mb-2 flex items-center gap-2 px-3 text-xs text-muted" role="status">
-            <span className={cn("size-1.5 rounded-full", connected ? "bg-sage" : "bg-copper")} aria-hidden />
-            {connected ? "Live" : "Reconnecting"}
-          </p>
-          {snapshot ? (
-            <PresenceBar people={snapshot.people} presence={snapshot.presence} seat={seat} onSit={sit} layout="stack" />
-          ) : null}
+          <div className="mb-2 flex items-center justify-between gap-2 px-3">
+            <p className="flex items-center gap-2 text-xs text-muted" role="status">
+              <span className={cn("size-1.5 rounded-full", connected ? "bg-sage" : "bg-copper")} aria-hidden />
+              {connected ? "Live" : "Reconnecting"}
+            </p>
+          </div>
+          <div className="mb-3 px-3">{accountLinks}</div>
+          {snapshot ? <PresenceBar people={snapshot.people} presence={snapshot.presence} seat={seat} layout="stack" /> : null}
         </div>
       </aside>
 
@@ -123,17 +118,18 @@ export function ProjectRoom() {
               <Link href="/" className="text-sm text-muted">
                 zelezo
               </Link>
-              <p className="truncate font-medium">{snapshot?.project.client ?? "Hausverwaltung Lindenhof"}</p>
+              <p className="truncate font-medium">{projectTitle}</p>
             </div>
             <p className="shrink-0 text-xs text-muted" role="status">
               <span className={cn("mr-1.5 inline-block size-1.5 rounded-full", connected ? "bg-sage" : "bg-copper")} aria-hidden />
               {connected ? "Live" : "Reconnecting"}
             </p>
           </div>
+          <div className="mb-3">{accountLinks}</div>
           {nav}
           {snapshot ? (
             <div className="mt-3">
-              <PresenceBar people={snapshot.people} presence={snapshot.presence} seat={seat} onSit={sit} />
+              <PresenceBar people={snapshot.people} presence={snapshot.presence} seat={seat} />
             </div>
           ) : null}
         </header>
@@ -145,21 +141,7 @@ export function ProjectRoom() {
             </p>
           ) : null}
           {!snapshot ? <p className="text-muted">Connecting to the room…</p> : null}
-          {snapshot && !seat ? (
-            <section className="max-w-xl">
-              <h1 className="text-2xl font-medium tracking-tight">Which seat is this laptop?</h1>
-              <p className="mt-2 text-sm leading-6 text-muted">A second laptop can pick another seat and see the same room.</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {people.map((person) => (
-                  <button key={person.id} type="button" onClick={() => sit(person.id)} className="h-10 rounded-full bg-foreground px-4 text-sm text-background">
-                    Sit as {person.name}
-                    <span className="ml-2 opacity-70">{roleLabel(person.role)}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {snapshot && seat && isBoard(section) ? (
+          {snapshot && isBoard(section) ? (
             <TaskCanvas
               key={section}
               room={snapshot}
@@ -175,8 +157,8 @@ export function ProjectRoom() {
               canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
             />
           ) : null}
-          {snapshot && seat && section === "activity" ? <ActivityFeed room={snapshot} /> : null}
-          {snapshot && seat && section === "agents" && seated ? (
+          {snapshot && section === "activity" ? <ActivityFeed room={snapshot} /> : null}
+          {snapshot && section === "agents" && seated ? (
             <div className="flex flex-col gap-8">
               <ConnectCursorKey
                 person={seated}
@@ -195,14 +177,14 @@ export function ProjectRoom() {
               />
             </div>
           ) : null}
-          {snapshot && seat && section === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
-          {snapshot && seat && section === "request" ? (
+          {snapshot && section === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
+          {snapshot && section === "request" ? (
             <section className="max-w-3xl">
               <h2 className="text-2xl font-medium tracking-tight">Request</h2>
-              <p className="mt-4 text-lg leading-8">{snapshot.project.request}</p>
+              <p className="mt-4 text-lg leading-8">{snapshot.project.request || "No client request yet."}</p>
             </section>
           ) : null}
-          {snapshot && seat && section === "setup" ? (
+          {snapshot && section === "setup" ? (
             <SetupPanel seat={seat} credentials={snapshot.credentials} tokens={snapshot.tokens} onSaved={() => undefined} />
           ) : null}
         </main>

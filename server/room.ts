@@ -9,6 +9,7 @@ import type {
   AgentSession,
   CredentialView,
   LiveCursorAgent,
+  Person,
   RoomEvent,
   RoomState,
   SessionSource,
@@ -60,6 +61,7 @@ type RoomOptions = {
   secret?: string;
   cursorClient?: CursorClient | null;
   cursorPollMs?: number;
+  initial?: RoomState;
 };
 
 type OpenSession = {
@@ -112,7 +114,8 @@ export function createRoom(options: RoomOptions = {}) {
       : options.cursorClient;
   /** Per-developer Cursor API keys — never included in snapshots or board sync. */
   const personCursorKeys = new Map<string, string>();
-  let state = options.replay?.length ? options.replay.reduce(reduce, emptyRoom()) : initialRoom();
+  const base = options.initial ?? (options.replay ? emptyRoom() : initialRoom());
+  let state = options.replay?.length ? options.replay.reduce(reduce, base) : structuredClone(base);
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
   const remoteSeen: Record<string, number> = {};
@@ -930,6 +933,9 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function handle(socketId: string, message: Extract<ClientMessage, { type: "instruct" }>): Promise<Result>;
+  function handle(socketId: string, message: Exclude<ClientMessage, { type: "instruct" }>): Result;
+  function handle(socketId: string, message: ClientMessage): Result | Promise<Result>;
   function handle(socketId: string, message: ClientMessage): Result | Promise<Result> {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
@@ -1069,6 +1075,33 @@ export function createRoom(options: RoomOptions = {}) {
     emit();
   }
 
+  function ensurePerson(person: Person): void {
+    const next = {
+      ...person,
+      memberships: person.memberships.map((membership) => ({ ...membership })),
+    };
+    const existing = state.people.some((item) => item.id === person.id);
+    state = {
+      ...state,
+      people: existing
+        ? state.people.map((item) => (item.id === person.id ? { ...item, ...next } : item))
+        : [...state.people, next],
+    };
+    persist(() => store.savePeople(state.people));
+    emit();
+  }
+
+  function removePerson(personId: string): Result {
+    if (!state.people.some((item) => item.id === personId)) return { ok: false, message: "That person is not on this project." };
+    if (state.tasks.some((task) => task.assigneeId === personId || task.assigneeIds.includes(personId))) {
+      return { ok: false, message: "Reassign their tasks before removing them." };
+    }
+    state = { ...state, people: state.people.filter((item) => item.id !== personId) };
+    persist(() => store.savePeople(state.people));
+    emit();
+    return { ok: true };
+  }
+
   function touch(): void {
     if (seats.size === 0) return;
     const nowMs = Date.now();
@@ -1086,6 +1119,8 @@ export function createRoom(options: RoomOptions = {}) {
     },
     handle,
     leave,
+    ensurePerson,
+    removePerson,
     start,
     syncCursor,
     boardRecord,

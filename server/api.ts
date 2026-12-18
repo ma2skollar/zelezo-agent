@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { providerCatalog } from "../lib/domain/providers.ts";
 import type { TokenScope, TurnRole } from "../lib/domain/types.ts";
+import { viewFor } from "../lib/domain/view.ts";
+import { currentSession } from "./auth/session.ts";
 import { forwardChat, splitModel, taskTag, type ChatMessage } from "./llm-proxy.ts";
 import { handleMcp } from "./mcp.ts";
 import type { Room } from "./room.ts";
@@ -29,7 +31,7 @@ function bearer(request: Request): string | null {
   return header.slice(7).trim();
 }
 
-function actorFrom(request: Request, room: Room, required?: TokenScope): Actor | { error: string; status: number } {
+async function actorFrom(request: Request, room: Room, required?: TokenScope): Promise<Actor | { error: string; status: number }> {
   const raw = bearer(request);
   if (raw) {
     const token = room.findToken(raw);
@@ -37,12 +39,12 @@ function actorFrom(request: Request, room: Room, required?: TokenScope): Actor |
     if (required && !token.scopes.includes(required)) return { error: "That token cannot do this.", status: 403 };
     return { personId: token.personId, tokenId: token.id, scopes: token.scopes };
   }
-  if (required && required !== "read") return { error: "Send a personal access token.", status: 401 };
-  const personId = request.headers.get("x-zelezo-person");
-  if (!personId || !room.snapshot().people.some((person) => person.id === personId)) {
-    return { error: "Pick a seat or send a token.", status: 401 };
+  const session = await currentSession(request.headers.get("cookie"));
+  if (!session || !room.snapshot().people.some((person) => person.id === session.personId)) {
+    return { error: "Sign in.", status: 401 };
   }
-  return { personId, tokenId: null, scopes: ["read"] };
+  if (required && required !== "read") return { error: "Send a personal access token.", status: 401 };
+  return { personId: session.personId, tokenId: null, scopes: ["read"] };
 }
 
 function messagesOf(value: unknown): ChatMessage[] {
@@ -80,16 +82,20 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
   const proxyModels = path === "/api/proxy/v1/models";
 
   try {
-    if (method === "GET" && path === "/api/room") return json(200, room.snapshot());
+    if (method === "GET" && path === "/api/room") {
+      const actor = await actorFrom(request, room, "read");
+      if ("error" in actor) return json(actor.status, { error: actor.error });
+      return json(200, viewFor(room.snapshot(), actor.personId));
+    }
 
     if (method === "GET" && path === "/api/credentials") {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
-      return json(200, { credentials: room.snapshot().credentials });
+      return json(200, { credentials: viewFor(room.snapshot(), actor.personId).credentials });
     }
 
     if (method === "POST" && path === "/api/credentials") {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const body = (await readJson(request)) as Record<string, unknown>;
       const result = room.saveCredential(actor.personId, {
@@ -104,14 +110,14 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "DELETE" && credentialId?.[1]) {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const result = room.revokeCredential(actor.personId, decodeURIComponent(credentialId[1]));
       return json(result.ok ? 200 : 400, result.ok ? { ok: true } : { error: result.message });
     }
 
     if (method === "POST" && path === "/api/tokens") {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const body = (await readJson(request)) as Record<string, unknown>;
       const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -124,14 +130,14 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "DELETE" && tokenId?.[1]) {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const result = room.revokeToken(actor.personId, decodeURIComponent(tokenId[1]));
       return json(result.ok ? 200 : 400, result.ok ? { ok: true } : { error: result.message });
     }
 
     if (method === "GET" && taskTranscript?.[1]) {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const taskId = decodeURIComponent(taskTranscript[1]);
       if (!room.canReadTask(actor.personId, taskId)) return json(403, { error: "You cannot read that task." });
@@ -141,7 +147,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "GET" && personTranscript?.[1]) {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const personId = decodeURIComponent(personTranscript[1]);
       if (!room.canReadPerson(actor.personId, personId)) return json(403, { error: "You cannot read that log." });
@@ -150,7 +156,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "GET" && sessionDetail?.[1] && path.startsWith("/api/sessions/")) {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const sessionId = decodeURIComponent(sessionDetail[1]);
       const session = room.snapshot().sessions.find((item) => item.id === sessionId);
@@ -163,7 +169,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "POST" && path === "/api/sessions") {
-      const actor = actorFrom(request, room, "read");
+      const actor = await actorFrom(request, room, "read");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const body = (await readJson(request)) as Record<string, unknown>;
       const taskId = String(body.taskId ?? "");
@@ -187,7 +193,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "POST" && path === "/api/ingest/turns") {
-      const actor = actorFrom(request, room, "ingest");
+      const actor = await actorFrom(request, room, "ingest");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const body = (await readJson(request)) as Record<string, unknown>;
       const turns = Array.isArray(body.turns)
@@ -219,14 +225,14 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if (method === "POST" && ingestEnd?.[1]) {
-      const actor = actorFrom(request, room, "ingest");
+      const actor = await actorFrom(request, room, "ingest");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const result = room.endSession(actor.personId, decodeURIComponent(ingestEnd[1]));
       return json(result.ok ? 200 : 400, result.ok ? { ok: true } : { error: result.message });
     }
 
     if (method === "GET" && proxyModels) {
-      const actor = actorFrom(request, room, "proxy");
+      const actor = await actorFrom(request, room, "proxy");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const owned = room.snapshot().credentials.filter((item) => item.ownerPersonId === null || item.ownerPersonId === actor.personId);
       return json(200, {
@@ -239,7 +245,7 @@ export async function dispatch(request: Request, room: Room): Promise<Response |
     }
 
     if ((method === "POST" && proxyChat) || (method === "POST" && proxyTask?.[1])) {
-      const actor = actorFrom(request, room, "proxy");
+      const actor = await actorFrom(request, room, "proxy");
       if ("error" in actor) return json(actor.status, { error: actor.error });
       const body = (await readJson(request)) as Record<string, unknown>;
       const messages = messagesOf(body.messages);
@@ -321,9 +327,19 @@ async function finishProxy(
   return json(forwarded.status, forwarded.json);
 }
 
+function roomHandles(path: string): boolean {
+  if (path === "/mcp") return true;
+  if (path === "/api/room" || path === "/api/credentials" || path === "/api/tokens" || path === "/api/sessions") return true;
+  if (path.startsWith("/api/credentials/") || path.startsWith("/api/tokens/") || path.startsWith("/api/sessions/")) return true;
+  if (path.startsWith("/api/tasks/") && path.endsWith("/transcript")) return true;
+  if (path.startsWith("/api/people/") && path.endsWith("/transcript")) return true;
+  if (path.startsWith("/api/ingest/") || path.startsWith("/api/proxy/")) return true;
+  return false;
+}
+
 export async function handleApi(req: IncomingMessage, res: ServerResponse, room: Room): Promise<boolean> {
   const path = (req.url ?? "/").split("?")[0] ?? "/";
-  if (path !== "/mcp" && !path.startsWith("/api/")) return false;
+  if (!roomHandles(path)) return false;
   const request = await nodeRequest(req);
   const response = await dispatch(request, room);
   if (!response) return false;

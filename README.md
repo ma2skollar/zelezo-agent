@@ -2,7 +2,7 @@
 
 zelezo is a project room for a team and its **Grok Build** coding agents. The client request, the tasks, and live agent status from Cursor sit in one place. People steer from the browser: add a task, assign a person and a live Cursor agent, or answer a question. Nobody has to read a terminal.
 
-The demo board is Hausverwaltung Lindenhof (people and tasks only). Agents appear only after a developer connects their Cursor API key and the room pulls `bc-…` agents from Cursor—there are no seeded demo agents.
+The running app starts from an empty project. Agents appear only after a developer connects their Cursor API key and the room pulls `bc-…` agents from Cursor. The Hausverwaltung Lindenhof sample is not loaded on boot. `npm run seed:lindenhof` writes it into an empty MongoDB project (`--force` replaces an existing board).
 
 ## Run
 
@@ -14,7 +14,7 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
+Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. Sign in with GitHub at `/login`, or as the platform admin at `/admin/login` (default username `admin` and password `admin`). The admin maps GitHub usernames to roles before those people can sign in.
 
 The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`. The Fluid function in `app/api/realtime/route.ts` upgrades the socket, and `app/api/[...path]/route.ts` with `app/mcp/route.ts` serves the room HTTP API on that same instance: transcripts, credentials, tokens, the OpenAI-compatible proxy, ingest, and MCP. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
 
@@ -31,15 +31,16 @@ The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the
 - `tasks` — one document per task. `_id` is that task's UUID. `assigneeIds` is the list of user UUIDs assigned to the task. Each assigned user has a `participants` entry, and that entry holds the LLM logs for that task and that user.
 - `projects` — the board itself, including the event log and any shared model keys.
 
-A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
+A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
+
+GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person links Grok from **Account** by saving an xAI API key.
 
 ## What you can do
 
-1. Sit as Lena (PM), Tom, or Sara (developers). That seat is this laptop.
-2. As Sara or Tom, connect your own Cursor API key under **Live from Cursor**. The room polls your account and lists your `bc-…` agents.
-3. Read the client request and the four tasks. Assign a task to a person and a live Cursor agent from the pull.
-4. As PM, add a task and assign it to anyone. Developers can only assign themselves and their own live agents.
-5. Open the same URL on another laptop, pick another seat, and watch the board move.
+1. Sign in as the platform admin and map a GitHub username to admin, project manager, or developer (for example `ma2skollar` as developer).
+2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
+3. Open **Account** to see who you are and to link Grok with an xAI API key.
+4. Connect a Cursor API key under **Agents**. The room polls that account and lists `bc-…` agents.
 
 ## Event schema
 

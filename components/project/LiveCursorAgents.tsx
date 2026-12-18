@@ -52,8 +52,7 @@ export function LiveCursorAgents({
     <section aria-label="Live Grok Build agents" className="min-w-0">
       <h2 className="font-display text-3xl">Live from Cursor</h2>
       <p className="mt-1 text-sm text-muted">
-        Agents pulled from Cursor (<span className="font-mono text-xs">bc-…</span>). Add your API key in the banner at
-        the top of the page.
+        Agents pulled from Cursor (<span className="font-mono text-xs">bc-…</span>). Add your API key in the form above.
       </p>
 
       <div className="mt-3 rounded-2xl border border-line bg-paper px-4 py-3">
@@ -65,7 +64,7 @@ export function LiveCursorAgents({
           </p>
         ) : (
           <p className="text-sm text-muted">
-            No key for {seated?.name} yet. Use <span className="font-medium">Add API key</span> in the banner above.
+            No key for {seated?.name} yet. Paste it in the form above.
           </p>
         )}
         {room.cursorSync.connectedPersonIds.length > 0 ? (

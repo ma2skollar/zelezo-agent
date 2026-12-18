@@ -12,6 +12,7 @@ export function QuestionList({
   canAnswer,
   onAnswer,
   taskId,
+  pendingOnly = false,
 }: {
   room: Snapshot;
   seat: string | null;
@@ -19,9 +20,11 @@ export function QuestionList({
   canAnswer: (questionPersonId: string) => boolean;
   onAnswer: (questionId: string, text: string) => void;
   taskId?: string;
+  pendingOnly?: boolean;
 }) {
   const questions = [...room.questions]
     .filter((question) => !taskId || question.taskId === taskId)
+    .filter((question) => !pendingOnly || question.answer === null)
     .sort((a, b) => Number(a.answer !== null) - Number(b.answer !== null));
   if (questions.length === 0) return null;
 

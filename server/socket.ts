@@ -25,8 +25,9 @@ function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSoc
     send(socket, { type: "error", message: "Unreadable message." });
     return;
   }
-  const result = room.handle(socketId, message.data);
-  if (!result.ok) send(socket, { type: "error", message: result.message });
+  void Promise.resolve(room.handle(socketId, message.data)).then((result) => {
+    if (!result.ok) send(socket, { type: "error", message: result.message });
+  });
 }
 
 export function bindRoomSocket(room: Room, socket: WebSocket, options?: { beforeOpen?: () => Promise<void> }): void {

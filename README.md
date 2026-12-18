@@ -1,10 +1,10 @@
 # zelezo
 
-zelezo is a shared workspace for a team and its AI agents. Plan a client project, ask an agent to build the next change, and review the diff in the same room. People stay in the browser.
+zelezo is a project room for a team and its coding agents. The client request, the tasks, and what each agent is doing sit in one place. People steer from the browser: add a task, assign a person and an agent, or answer a question. Nobody has to read a terminal.
 
-The demo room is a spring homepage for a small clothing label, Northline Studio, at `/workspace/demo`.
+The demo is Hausverwaltung Lindenhof, a property manager that wants an email module. Lena, Tom, and Sara are the seats. Grok Build, Claude Code, and OpenCode are the agents.
 
-## Local setup
+## Run
 
 Node.js 22 or newer.
 
@@ -14,34 +14,63 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. `npm run dev` uses Turbopack.
-
-Agent chat needs `XAI_API_KEY` in `.env.local`. Create a key in the [xAI console](https://console.x.ai). The landing page, plan board, and review panel work without the key. The plan, build, and review routes answer with an error until the key is set. The agents call Grok directly through `@ai-sdk/xai`. They do not use the Vercel AI Gateway.
-
-## Scripts
+Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
 
 ```bash
-npm run dev    # Next.js dev server
-npm run lint   # ESLint
-npm run build  # Production build
-npm start      # Serve the production build
+npm test   # domain, room, and two-socket checks
+npm run lint
+npm run build
+npm start  # production, after the build
 ```
 
-## Deploy on Vercel
+The room keeps its state in memory. Restarting the process restores the Lindenhof seed.
 
-1. Push this repository to GitHub.
-2. In Vercel, import the GitHub repository. The framework preset is Next.js. Leave the build command as `next build` and the start command as `next start`.
-3. In the Vercel project settings, add `XAI_API_KEY` with your xAI API key.
-4. Push to `main`. Vercel deploys that branch.
+## What you can do
 
-## How the room is put together
+1. Sit as Lena, Tom, or Sara. That seat is this laptop.
+2. Read the client request, the four tasks, and the agent panel.
+3. Answer OpenCode. It asks Sara whether repair mail gets a reply draft or only goes to the caretaker. A quick reply or a sentence moves the task to in progress and the agent continues.
+4. Add a task and assign it to a person and an agent.
+5. Open the same URL on another laptop, pick another seat, and watch the board move.
 
-- `app/page.tsx` is the landing page.
-- `app/(workspace)/workspace/[projectId]/page.tsx` is the shared room: plan board, agent chat, and review.
-- `app/api/agents/plan`, `build`, and `review` stream from the Vercel AI SDK (`streamText`) using Grok (`grok-4.7`) through `@ai-sdk/xai`.
-- Prompts and tools live in `lib/agents.ts`. The chat UI uses `useChat` from `@ai-sdk/react`.
-- The board and review panel in this starter keep their state in the browser. They are the shape of the room, ready for a shared backend later.
+Claude Code keeps posting what it is doing on “Sort incoming tenant emails”. Grok Build’s mailbox task is already done. A new task assigned to Grok Build uses the real model when `XAI_API_KEY` is set, and the mock bridge when it is not.
 
-## Conventions
+## Event schema
 
-See `AGENTS.md`. Prefer Server Components, keep model calls on the server, and style with Tailwind.
+Every change is an event. Tasks and questions are folded from the log; the log itself keeps the latest 80 lines so a long run does not drop the board.
+
+| Type | Meaning | Fields |
+| --- | --- | --- |
+| `client_request` | The client asked for the work | `body` |
+| `task_created` | A task landed on the board | `taskId`, `body` (title), `status` |
+| `task_assigned` | A person, and maybe an agent, owns it | `taskId`, `personId`, `agentId` |
+| `status_changed` | Up next, in progress, needs input, or done | `taskId`, `status` |
+| `agent_update` | What an agent is doing | `agentId`, `taskId`, `body` |
+| `question` | An agent needs a decision | `agentId`, `taskId`, `personId`, `body`, `choices` |
+| `answer` | Someone answered in the room | `questionId`, `body` |
+
+Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
+
+Wire messages from a browser are `join`, `create_task`, `assign`, and `answer`. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+
+## File map
+
+```
+lib/domain/        types, seed, reduce, the wire protocol
+server/room.ts     in-memory project, presence, commands
+server/realtime.ts WebSocket on /realtime
+server/index.ts    Next.js plus the room, one port
+server/bridges/    AgentBridge, the mock, and Grok
+app/project/       the project view
+components/project the board, agents, questions, presence
+```
+
+## Where the next branch starts
+
+- A local agent process (Claude Code or OpenCode in headless or PTY mode) implements `AgentBridge` and registers in `server/bridges/index.ts`. It may only call `BridgeContext`: `recordUpdate`, `ask`, `setStatus`, `setActivity`.
+- A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
+- The React room does not learn about a specific agent. It renders the snapshot.
+
+## Grok
+
+`XAI_API_KEY` in `.env.local` connects Grok Build to `grok-4.7` through `@ai-sdk/xai`. The key is read on the server. The other two agents stay on the mock bridge, which emits the Lindenhof events without a model. Create a key in the [xAI console](https://console.x.ai).

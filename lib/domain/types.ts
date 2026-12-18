@@ -1,0 +1,84 @@
+export type EventType =
+  | "client_request"
+  | "task_created"
+  | "task_assigned"
+  | "status_changed"
+  | "agent_update"
+  | "question"
+  | "answer";
+
+export type TaskStatus = "up_next" | "in_progress" | "needs_input" | "done";
+
+export type RoomEvent = {
+  id: string;
+  type: EventType;
+  at: string;
+  projectId: string;
+  actorId: string;
+  body: string;
+  taskId?: string;
+  agentId?: string | null;
+  personId?: string;
+  status?: TaskStatus;
+  choices?: string[];
+  questionId?: string;
+};
+
+export type Project = {
+  id: string;
+  name: string;
+  client: string;
+  request: string;
+};
+
+export type Person = {
+  id: string;
+  name: string;
+};
+
+export type AgentRuntime = "grok" | "claude" | "opencode";
+
+export type Agent = {
+  id: string;
+  name: string;
+  ownerId: string;
+  runtime: AgentRuntime;
+};
+
+export type Task = {
+  id: string;
+  title: string;
+  assigneeId: string | null;
+  agentId: string | null;
+  status: TaskStatus;
+};
+
+export type Question = {
+  id: string;
+  taskId: string;
+  agentId: string;
+  personId: string;
+  body: string;
+  choices: string[];
+  answer: string | null;
+  answeredBy: string | null;
+};
+
+export type RoomState = {
+  project: Project;
+  people: Person[];
+  agents: Agent[];
+  tasks: Task[];
+  questions: Question[];
+  events: RoomEvent[];
+};
+
+export type Presence = {
+  personId: string;
+  online: boolean;
+};
+
+export type Snapshot = RoomState & {
+  activity: Record<string, string>;
+  presence: Presence[];
+};

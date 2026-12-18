@@ -1,0 +1,33 @@
+import { actorName, agentName, personName } from "./lookup.ts";
+import { statusLabel } from "./status.ts";
+import type { RoomEvent, RoomState } from "./types.ts";
+
+export function describeEvent(event: RoomEvent, state: RoomState): string {
+  const actor = actorName(state, event.actorId);
+  const task = state.tasks.find((item) => item.id === event.taskId);
+  const title = task ? `“${task.title}”` : event.taskId ? "a task" : "";
+
+  switch (event.type) {
+    case "client_request":
+      return `${actor} sent the request.`;
+    case "task_created":
+      return `${actor} added “${event.body}”.`;
+    case "task_assigned": {
+      const who = personName(state.people, event.personId);
+      const withAgent = event.agentId ? ` with ${agentName(state.agents, event.agentId)}` : "";
+      return `${actor} assigned ${title || "a task"} to ${who}${withAgent}.`;
+    }
+    case "status_changed":
+      return `${actor} moved ${title || "a task"} to ${statusLabel(event.status ?? "up_next")}.`;
+    case "agent_update":
+      return `${actor}: ${event.body}`;
+    case "question":
+      return `${actor} asked ${personName(state.people, event.personId)}.`;
+    case "answer":
+      return `${actor} answered: ${event.body}`;
+    default: {
+      const unreachable: never = event.type;
+      return unreachable;
+    }
+  }
+}

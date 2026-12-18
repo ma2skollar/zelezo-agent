@@ -7,6 +7,13 @@ import { createBridges } from "./bridges/index.ts";
 import { liveSchedule } from "./bridges/schedule.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
 
+export type BoardRecord = {
+  revision: number;
+  state: RoomState;
+  activity: Record<string, string>;
+  seen: Record<string, number>;
+};
+
 type Result = { ok: true } | { ok: false; message: string };
 
 type RoomOptions = {
@@ -26,11 +33,17 @@ export function createRoom(options: RoomOptions = {}) {
   let state = initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
+  const remoteSeen: Record<string, number> = {};
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
+  let started = false;
 
   function snapshot(): Snapshot {
     const online = new Set(seats.values());
+    const nowMs = Date.now();
+    for (const [personId, seenAt] of Object.entries(remoteSeen)) {
+      if (nowMs - seenAt < 20_000) online.add(personId);
+    }
     return {
       ...state,
       activity: { ...activity },
@@ -120,13 +133,18 @@ export function createRoom(options: RoomOptions = {}) {
     if (!state.people.some((person) => person.id === personId)) {
       return { ok: false, message: "That seat is not on this project." };
     }
+    const previous = seats.get(socketId);
     seats.set(socketId, personId);
+    remoteSeen[personId] = Date.now();
+    if (previous && previous !== personId && ![...seats.values()].includes(previous)) delete remoteSeen[previous];
     emit();
     return { ok: true };
   }
 
   function leave(socketId: string): void {
+    const personId = seats.get(socketId);
     if (!seats.delete(socketId)) return;
+    if (personId && ![...seats.values()].includes(personId)) delete remoteSeen[personId];
     emit();
   }
 
@@ -219,9 +237,43 @@ export function createRoom(options: RoomOptions = {}) {
     }
   }
 
-  if (options.autostart !== false) {
+  function start(): void {
+    if (started) return;
+    started = true;
     for (const bridge of Object.values(bridges)) bridge.start(ctx);
   }
+
+  function boardRecord(revision: number): BoardRecord {
+    const nowMs = Date.now();
+    for (const personId of seats.values()) remoteSeen[personId] = nowMs;
+    for (const [personId, seenAt] of Object.entries(remoteSeen)) {
+      if (nowMs - seenAt >= 20_000) delete remoteSeen[personId];
+    }
+    return {
+      revision,
+      state: structuredClone(state),
+      activity: { ...activity },
+      seen: { ...remoteSeen },
+    };
+  }
+
+  function replaceBoard(nextState: RoomState, nextActivity: Record<string, string>, seen: Record<string, number>): void {
+    state = structuredClone(nextState);
+    for (const key of Object.keys(activity)) delete activity[key];
+    Object.assign(activity, nextActivity);
+    for (const key of Object.keys(remoteSeen)) delete remoteSeen[key];
+    Object.assign(remoteSeen, seen);
+    emit();
+  }
+
+  function touch(): void {
+    if (seats.size === 0) return;
+    const nowMs = Date.now();
+    for (const personId of seats.values()) remoteSeen[personId] = nowMs;
+    emit();
+  }
+
+  if (options.autostart !== false) start();
 
   return {
     snapshot,
@@ -231,6 +283,13 @@ export function createRoom(options: RoomOptions = {}) {
     },
     handle,
     leave,
+    start,
+    boardRecord,
+    replaceBoard,
+    touch,
+    hasSeat() {
+      return seats.size > 0;
+    },
     get state(): RoomState {
       return state;
     },

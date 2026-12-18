@@ -26,7 +26,7 @@ export function useRoom(seat: string | null) {
 
     const open = () => {
       const proto = window.location.protocol === "https:" ? "wss" : "ws";
-      const socket = new WebSocket(`${proto}://${window.location.host}/realtime`);
+      const socket = new WebSocket(`${proto}://${window.location.host}/api/realtime`);
       socketRef.current = socket;
       socket.onopen = () => {
         if (stopped || socketRef.current !== socket) {

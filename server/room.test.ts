@@ -22,7 +22,7 @@ test("seats are presence across sockets", () => {
   assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, false);
 });
 
-test("the PM can add a task without a demo agent", () => {
+test("the PM can add a task without a demo agent", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
   room.handle("lena-laptop", { type: "join", personId: "lena" });
   const created = room.handle("lena-laptop", { type: "create_task", title: "Check the bounce address" });
@@ -30,7 +30,7 @@ test("the PM can add a task without a demo agent", () => {
   const task = room.snapshot().tasks.find((item) => item.title === "Check the bounce address");
   assert.ok(task);
   assert.equal(task.status, "up_next");
-  const assigned = room.handle("lena-laptop", {
+  const assigned = await room.handle("lena-laptop", {
     type: "assign",
     taskId: task.id,
     assigneeId: "tom",
@@ -42,13 +42,13 @@ test("the PM can add a task without a demo agent", () => {
   assert.equal(next?.agentId, null);
 });
 
-test("a developer cannot create tasks or assign someone else", () => {
+test("a developer cannot create tasks or assign someone else", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
   room.handle("tom-laptop", { type: "join", personId: "tom" });
   const created = room.handle("tom-laptop", { type: "create_task", title: "Secret task" });
   assert.equal(created.ok, false);
 
-  const assigned = room.handle("tom-laptop", {
+  const assigned = await room.handle("tom-laptop", {
     type: "assign",
     taskId: "test-mail",
     assigneeId: "sara",
@@ -56,7 +56,7 @@ test("a developer cannot create tasks or assign someone else", () => {
   });
   assert.equal(assigned.ok, false);
 
-  const own = room.handle("tom-laptop", {
+  const own = await room.handle("tom-laptop", {
     type: "assign",
     taskId: "test-mail",
     assigneeId: "tom",
@@ -64,7 +64,7 @@ test("a developer cannot create tasks or assign someone else", () => {
   });
   assert.equal(own.ok, true);
 
-  const extra = room.handle("tom-laptop", {
+  const extra = await room.handle("tom-laptop", {
     type: "assign",
     taskId: "test-mail",
     assigneeId: "tom",
@@ -138,7 +138,7 @@ test("assigning a Cursor agent requires it in the live pull and sends a Grok Bui
     assert.equal(room.snapshot().liveAgents.length, 1);
     assert.equal(room.snapshot().agents.length, 0);
 
-    const missing = room.handle("sara-laptop", {
+    const missing = await room.handle("sara-laptop", {
       type: "assign",
       taskId: "reply-drafts",
       assigneeId: "sara",
@@ -146,7 +146,7 @@ test("assigning a Cursor agent requires it in the live pull and sends a Grok Bui
     });
     assert.equal(missing.ok, false);
 
-    const linked = room.handle("sara-laptop", {
+    const linked = await room.handle("sara-laptop", {
       type: "assign",
       taskId: "reply-drafts",
       assigneeId: "sara",
@@ -154,7 +154,6 @@ test("assigning a Cursor agent requires it in the live pull and sends a Grok Bui
     });
     assert.equal(linked.ok, true);
     assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, "bc-sara-1");
-    await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(followUps.length, 1);
     assert.match(String((followUps[0] as { prompt: { text: string } }).prompt.text), /reply drafts/i);
   } finally {
@@ -218,18 +217,20 @@ test("assigning __new__ creates a Grok Build agent and links it", async () => {
   try {
     room.handle("sara-laptop", { type: "join", personId: "sara" });
     room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
-    const launched = room.handle("sara-laptop", {
+    const launched = await room.handle("sara-laptop", {
       type: "assign",
       taskId: "reply-drafts",
       assigneeId: "sara",
       agentId: "__new__",
     });
     assert.equal(launched.ok, true);
-    await new Promise((resolve) => setTimeout(resolve, 40));
     assert.equal(creates.length, 1);
     assert.equal((creates[0] as { repos: Array<{ url: string }> }).repos[0]?.url, "https://github.com/example/repo");
-    assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, "bc-created-1");
-    assert.equal(room.snapshot().liveAgents.some((agent) => agent.id === "bc-created-1"), true);
+    const snap = room.snapshot();
+    const linkedTask = snap.tasks.find((task) => task.id === "reply-drafts");
+    assert.equal(linkedTask?.agentId, "bc-created-1");
+    assert.equal(snap.liveAgents.some((agent) => agent.id === "bc-created-1"), true);
+    assert.equal(snap.liveAgents.find((agent) => agent.id === "bc-created-1")?.name, "Reply drafts");
   } finally {
     globalThis.fetch = originalFetch;
   }

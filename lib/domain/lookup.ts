@@ -97,6 +97,7 @@ export function canAssign(
 
 export function liveAgentName(agents: Array<{ id: string; name: string }>, id: string | null | undefined): string {
   if (!id) return "No agent";
+  if (id === NEW_CURSOR_AGENT) return "Launching…";
   return agents.find((agent) => agent.id === id)?.name ?? id;
 }
 

@@ -19,7 +19,7 @@ test("a second boot replays tasks, turns, and credentials from the store", async
   assert.equal(created.ok, true);
   const task = first.snapshot().tasks.find((item) => item.title === "Check the bounce address");
   assert.ok(task);
-  const assigned = first.handle("lena-laptop", {
+  const assigned = await first.handle("lena-laptop", {
     type: "assign",
     taskId: task.id,
     assigneeId: "tom",

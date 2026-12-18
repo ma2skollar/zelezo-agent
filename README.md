@@ -16,7 +16,7 @@ npm run dev
 
 Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
 
-The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`; the Fluid function in `app/api/realtime/route.ts` upgrades the socket and keeps the room in that instance. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
+The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`; the Fluid function in `app/api/realtime/route.ts` upgrades the socket and keeps the room in that instance. When `MONGODB_URI` is set, the board is stored in MongoDB and shared across instances. Upstash Redis or Vercel KV is used only if that variable is empty. The page still connects when none of them are set.
 
 ```bash
 npm test   # domain, room, and two-socket checks
@@ -25,7 +25,7 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory. Restarting the process restores the Lindenhof seed (people and tasks; agents come back on the next Cursor sync).
+Without `MONGODB_URI`, the room keeps its state in memory. Restarting the process restores the Lindenhof seed (people and tasks; agents come back on the next Cursor sync). With `MONGODB_URI`, the board is reloaded from MongoDB.
 
 ## What you can do
 

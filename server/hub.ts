@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { loadLocalEnv } from "./load-env.ts";
+import { mongoShare, mongoUri } from "./mongo.ts";
 import { createRoom, type Room } from "./room.ts";
-import { attachBoardShare, redisRestShare, shareConfig, type BoardLink } from "./share.ts";
+import { attachBoardShare, redisRestShare, shareConfig, type BoardLink, type ShareClient } from "./share.ts";
 
 type Slot = {
   room: Room;
@@ -16,7 +18,7 @@ function every(ms: number, fn: () => void): void {
   timer.unref();
 }
 
-async function keepShared(room: Room, link: BoardLink, client: ReturnType<typeof redisRestShare>): Promise<void> {
+async function keepShared(room: Room, link: BoardLink, client: ShareClient): Promise<void> {
   const id = randomUUID();
   let started = false;
 
@@ -60,13 +62,15 @@ function slot(): Slot {
   const existing = root[KEY];
   if (existing) return existing;
 
+  loadLocalEnv();
+  const uri = mongoUri();
   const config = shareConfig();
-  const room = createRoom({ autostart: !config });
+  const room = createRoom({ autostart: !uri && !config });
   const created: Slot = { room, link: null };
   root[KEY] = created;
 
-  if (config) {
-    const client = redisRestShare(config);
+  const client: ShareClient | null = uri ? mongoShare(uri) : config ? redisRestShare(config) : null;
+  if (client) {
     const link = attachBoardShare(room, client);
     created.link = link;
     void keepShared(room, link, client);

@@ -1,7 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import next from "next";
+import { getRoom } from "./hub.ts";
+import { loadLocalEnv } from "./load-env.ts";
 import { attachRealtime } from "./realtime.ts";
-import { createRoom } from "./room.ts";
+
+loadLocalEnv();
 
 function option(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -20,7 +23,7 @@ if (!Number.isInteger(port) || port < 1) {
 }
 
 const dev = process.env.NODE_ENV !== "production";
-const room = createRoom();
+const room = getRoom();
 
 let handleRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (_req, res) => {
   res.statusCode = 503;

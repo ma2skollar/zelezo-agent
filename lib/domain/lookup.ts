@@ -83,13 +83,17 @@ export function canAssign(
   if (actor.role === "admin" || actor.role === "pm") return true;
   if (actor.role !== "developer") return false;
   if (assigneeId !== actor.id) return false;
-  if (!agentId) return true;
+  if (!agentId || agentId === NEW_CURSOR_AGENT) return true;
   const agent = agents.find((item) => item.id === agentId);
   return Boolean(agent && agent.ownerId === actor.id);
 }
 
+/** Board sentinel: create a new Grok Build agent for this task. */
+export const NEW_CURSOR_AGENT = "__new__";
+
 export function liveAgentName(agents: Array<{ id: string; name: string }>, id: string | null | undefined): string {
   if (!id) return "No agent";
+  if (id === NEW_CURSOR_AGENT) return "Launching…";
   return agents.find((agent) => agent.id === id)?.name ?? id;
 }
 

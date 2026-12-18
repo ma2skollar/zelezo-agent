@@ -136,7 +136,7 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
 
         <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6">
           {error ? (
-            <p role="alert" className="text-sm text-copper">
+            <p role="alert" className="rounded-2xl border border-copper bg-card px-4 py-3 text-sm text-copper">
               {error}
             </p>
           ) : null}
@@ -150,6 +150,7 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
               canAct={canAct}
               credentials={snapshot.credentials}
               onCreate={(taskTitle) => send({ type: "create_task", title: taskTitle })}
+              roomError={error}
               onAssign={(taskId, assigneeId, agentId, assigneeIds) => send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })}
               onStart={(taskId, credentialId, model) => send({ type: "start_agent", taskId, credentialId, model })}
               onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}

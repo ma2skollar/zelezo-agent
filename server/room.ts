@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/lookup.ts";
+import { canAnswerQuestion, canAssign, canCreateTasks, NEW_CURSOR_AGENT } from "../lib/domain/lookup.ts";
 import { runIsBusy } from "../lib/domain/work.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { providerById, providerLabel } from "../lib/domain/providers.ts";
@@ -23,7 +23,7 @@ import type {
 import { createBridges } from "./bridges/index.ts";
 import { completeWithGrok } from "./bridges/grok.ts";
 import { parseGrokReport } from "./bridges/parse.ts";
-import { promptFor } from "./bridges/prompt.ts";
+import { cloudPromptFor, promptFor } from "./bridges/prompt.ts";
 import { completeWithProvider } from "./bridges/providers.ts";
 import { runWithSdkTools } from "./bridges/sdk.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
@@ -124,6 +124,7 @@ export function createRoom(options: RoomOptions = {}) {
   let cursorLastError: string | null = null;
   let cursorLastSyncedAt: string | null = null;
   let cursorPollTimer: ReturnType<typeof setInterval> | null = null;
+  let syncEpoch = 0;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
   let started = false;
@@ -449,13 +450,27 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function repositoryConfig(): { repositoryUrl: string | null; startingRef: string | null } {
+    const repositoryUrl =
+      options.env?.CLOUD_AGENT_REPOSITORY?.trim() || process.env.CLOUD_AGENT_REPOSITORY?.trim() || null;
+    const startingRef =
+      options.env?.CLOUD_AGENT_STARTING_REF?.trim() || process.env.CLOUD_AGENT_STARTING_REF?.trim() || null;
+    return { repositoryUrl, startingRef };
+  }
+
+  function cursorClientForPerson(personId: string): CursorClient | null {
+    const key = personCursorKeys.get(personId);
+    if (key) return createCursorClient(key);
+    return sharedCursorClient;
+  }
+
   function assign(
     actorId: string,
     taskId: string,
     assigneeId: string,
     agentId: string | null,
     extra: string[] = [],
-  ): Result {
+  ): Result | Promise<Result> {
     const task = state.tasks.find((item) => item.id === taskId);
     if (!task) return { ok: false, message: "That task is not on the board." };
     if (task.status === "done") return { ok: false, message: "That task is already done." };
@@ -463,11 +478,12 @@ export function createRoom(options: RoomOptions = {}) {
     if (assigneeIds.some((id) => !state.people.some((person) => person.id === id))) {
       return { ok: false, message: "That person is not on this project." };
     }
+    const launchNew = agentId === NEW_CURSOR_AGENT;
     const liveList = liveAgents.map((agent) => ({
       id: agent.id,
       ownerId: cursorOwners[agent.id] ?? agent.ownerId,
     }));
-    if (agentId && !liveList.some((agent) => agent.id === agentId)) {
+    if (agentId && !launchNew && !liveList.some((agent) => agent.id === agentId)) {
       return { ok: false, message: "That agent is not in the live Cursor pull. Connect a key and sync first." };
     }
     const actor = state.people.find((person) => person.id === actorId);
@@ -480,6 +496,96 @@ export function createRoom(options: RoomOptions = {}) {
         message: "Developers can only assign themselves and their own Cursor agent.",
       };
     }
+    if (!agentId) {
+      batch(() => {
+        push({
+          id: randomUUID(),
+          type: "task_assigned",
+          at: now(),
+          projectId: state.project.id,
+          actorId,
+          taskId,
+          personId: assigneeIds[0],
+          assigneeIds,
+          agentId: null,
+          body: task.title,
+        });
+      });
+      return { ok: true };
+    }
+
+    const client = cursorClientForPerson(assigneeIds[0]!) ?? cursorClientForPerson(actorId);
+    if (!client) {
+      return {
+        ok: false,
+        message: launchNew
+          ? "Connect a Cursor API key before launching a new Grok Build agent."
+          : "Connect a Cursor API key so the task can be sent to Grok Build.",
+      };
+    }
+
+    return dispatchCursor(actorId, task, assigneeIds, agentId, launchNew, client);
+  }
+
+  async function dispatchCursor(
+    actorId: string,
+    task: Task,
+    assigneeIds: string[],
+    agentId: string,
+    launchNew: boolean,
+    client: CursorClient,
+  ): Promise<Result> {
+    const taskId = task.id;
+    const prompt = cloudPromptFor(task, state.project.client, state.project.request);
+    const fail = (message: string): Result => {
+      publishUpdate(actorId, launchNew ? null : agentId, taskId, message);
+      return { ok: false, message };
+    };
+    let linkedId = agentId;
+    let linkedName = liveAgents.find((agent) => agent.id === agentId)?.name ?? agentId;
+    try {
+      if (launchNew) {
+        const { repositoryUrl, startingRef } = repositoryConfig();
+        const created = await client.createAgent({
+          prompt,
+          name: task.title.slice(0, 100),
+          repositoryUrl,
+          startingRef,
+        });
+        linkedId = created.agent.id;
+        linkedName = created.agent.name || task.title;
+        if (!linkedId.startsWith("bc-")) {
+          return fail("Grok Build failed: create returned no agent id. Check the Cursor API key permissions.");
+        }
+        cursorOwners[linkedId] = assigneeIds[0]!;
+        liveAgents = mergeLiveAgents([
+          liveAgents,
+          [
+            {
+              id: linkedId,
+              name: linkedName,
+              status: created.agent.status || "ACTIVE",
+              url: created.agent.url || `https://cursor.com/agents/${linkedId}`,
+              createdAt: created.agent.createdAt || now(),
+              updatedAt: created.agent.updatedAt || now(),
+              latestRunId: created.run?.id ?? created.agent.latestRunId ?? null,
+              runStatus: created.run?.status ?? "CREATING",
+              runUpdatedAt: created.run?.updatedAt ?? now(),
+              ownerId: assigneeIds[0]!,
+            },
+          ],
+        ]);
+        startCursorPoll();
+      } else {
+        await client.sendRun(agentId, prompt, false);
+        cursorOwners[agentId] = cursorOwners[agentId] ?? assigneeIds[0]!;
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "unknown error";
+      const message = detail.startsWith("Cursor ") ? detail : `Grok Build failed: ${detail}`;
+      return fail(message);
+    }
+
     batch(() => {
       push({
         id: randomUUID(),
@@ -490,11 +596,18 @@ export function createRoom(options: RoomOptions = {}) {
         taskId,
         personId: assigneeIds[0],
         assigneeIds,
-        agentId,
+        agentId: linkedId,
         body: task.title,
       });
-      const starting = Boolean(agentId) && task.status === "up_next";
-      if (agentId && starting) ctx.setStatus(taskId, "in_progress", actorId, "Linked a live Cursor agent.");
+      if (task.status === "up_next" || launchNew) {
+        ctx.setStatus(taskId, "in_progress", actorId, launchNew ? "Started a Grok Build agent." : "Sent the task to Grok Build.");
+      }
+      publishUpdate(
+        actorId,
+        linkedId,
+        taskId,
+        launchNew ? `Grok Build agent ${linkedName} started.` : "Sent the task prompt to Grok Build.",
+      );
     });
     return { ok: true };
   }
@@ -910,7 +1023,10 @@ export function createRoom(options: RoomOptions = {}) {
     try {
       await client.sendRun(agentId, clean, runIsBusy(agent.runStatus));
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : "The command could not be sent." };
+      const detail = error instanceof Error ? error.message : "The command could not be sent.";
+      const message = detail.startsWith("Cursor ") ? detail : `Grok Build failed: ${detail}`;
+      publishUpdate(actorId, agentId, taskId, message);
+      return { ok: false, message };
     }
     push({
       id: randomUUID(),
@@ -993,6 +1109,7 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   async function syncCursor(): Promise<void> {
+    const epoch = ++syncEpoch;
     if (!hasCursorSources()) {
       liveAgents = [];
       cursorLastError = null;
@@ -1017,7 +1134,16 @@ export function createRoom(options: RoomOptions = {}) {
         errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
       }
     }
+    if (epoch !== syncEpoch) return;
+    const previous = liveAgents;
     liveAgents = mergeLiveAgents(batches);
+    const retained = previous.filter((agent) => {
+      if (liveAgents.some((item) => item.id === agent.id)) return false;
+      if (cursorOwners[agent.id]) return true;
+      return state.tasks.some((task) => task.agentId === agent.id && task.status !== "done");
+    });
+    if (retained.length > 0) liveAgents = mergeLiveAgents([liveAgents, retained]);
+    if (epoch !== syncEpoch) return;
     cursorLastError = errors.length > 0 ? errors.join(" · ") : null;
     cursorLastSyncedAt = now();
     emit();

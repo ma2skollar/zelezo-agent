@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCursorClient, pullLiveAgents } from "./client.ts";
+import { createCursorClient, cursorApiError, pullLiveAgents } from "./client.ts";
 
 test("pullLiveAgents maps Cursor list + run status and owners", async () => {
   const calls: string[] = [];
@@ -47,6 +47,30 @@ test("pullLiveAgents maps Cursor list + run status and owners", async () => {
   assert.equal(live[0]?.ownerId, "sara");
   assert.equal(live[0]?.runStatus, "RUNNING");
   assert.equal(calls.some((url) => url.includes("/v1/agents?")), true);
+});
+
+test("usage_limit_exceeded becomes a readable launch error", () => {
+  const error = cursorApiError(
+    400,
+    JSON.stringify({
+      error: {
+        code: "usage_limit_exceeded",
+        message: "Your prepaid balance is used up. Add funds or enable auto top-up in your billing settings to keep going.",
+      },
+    }),
+  );
+  assert.match(error.message, /prepaid balance is used up/i);
+  assert.doesNotMatch(error.message, /\{/);
+});
+
+test("createAgent throws the readable Cursor error", async () => {
+  const fetchImpl: typeof fetch = async () =>
+    new Response(
+      JSON.stringify({ error: { code: "usage_limit_exceeded", message: "balance used up" } }),
+      { status: 400, headers: { "content-type": "application/json" } },
+    );
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  await assert.rejects(() => client.createAgent({ prompt: "Do the task", name: "Sort mail" }), /prepaid balance is used up/i);
 });
 
 test("createAgent, createRun, and getUsage hit the Cloud Agents API", async () => {

@@ -551,6 +551,10 @@ export function createRoom(options: RoomOptions = {}) {
     }
 
     const prompt = cloudPromptFor(task, state.project.client, state.project.request);
+    function failDispatch(message: string): Result {
+      publishUpdate(actorId, null, taskId, message);
+      return { ok: false, message };
+    }
     let linkedId = agentId;
     let linkedName = liveAgents.find((agent) => agent.id === agentId)?.name ?? agentId;
     let linkedUrl: string | null = liveAgents.find((agent) => agent.id === agentId)?.url ?? null;
@@ -575,10 +579,7 @@ export function createRoom(options: RoomOptions = {}) {
         linkedName = createdAgent.agent.name || task.title;
         linkedUrl = createdAgent.agent.url || null;
         if (!linkedId.startsWith("bc-")) {
-          return {
-            ok: false,
-            message: "Grok Build create returned no agent id. Check the Cursor API key permissions.",
-          };
+          return failDispatch("Grok Build failed: create returned no agent id. Check the Cursor API key permissions.");
         }
       } else {
         followUpRun = await client.createRun(agentId, prompt);
@@ -587,7 +588,8 @@ export function createRoom(options: RoomOptions = {}) {
     } catch (error) {
       const detail = error instanceof Error ? error.message : "unknown error";
       console.error("Grok Build dispatch failed", detail);
-      return { ok: false, message: `Grok Build failed: ${detail}` };
+      const message = detail.startsWith("Cursor ") ? detail : `Grok Build failed: ${detail}`;
+      return failDispatch(message);
     }
 
     // Refresh shared board after the long Cursor call so a concurrent Redis write

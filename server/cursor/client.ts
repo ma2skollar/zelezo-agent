@@ -85,6 +85,27 @@ function authHeader(apiKey: string): string {
   return `Basic ${Buffer.from(`${apiKey}:`, "utf8").toString("base64")}`;
 }
 
+/** Turn a Cursor error body into a sentence the room can show as an alert. */
+export function cursorApiError(status: number, body: string): Error {
+  let code = "";
+  let message = body.replace(/\s+/g, " ").trim().slice(0, 240);
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: string; message?: string }; message?: string };
+    if (typeof parsed.error?.code === "string") code = parsed.error.code;
+    if (typeof parsed.error?.message === "string") message = parsed.error.message;
+    else if (typeof parsed.message === "string") message = parsed.message;
+  } catch {
+    // Body was not JSON; keep the trimmed text.
+  }
+  if (code === "usage_limit_exceeded") {
+    return new Error(
+      "Cursor blocked the launch: prepaid balance is used up. Add funds or enable auto top-up, then try again.",
+    );
+  }
+  const detail = message.replace(/\s+/g, " ").trim();
+  return new Error(code ? `Cursor API ${status} (${code}): ${detail}` : `Cursor API ${status}: ${detail}`);
+}
+
 function asAgent(raw: Record<string, unknown>): CursorAgentListItem {
   return {
     id: String(raw.id ?? ""),
@@ -136,7 +157,7 @@ export function createCursorClient(
     });
     if (!response.ok) {
       const body = await response.text().catch(() => "");
-      throw new Error(`Cursor API ${response.status}: ${body.slice(0, 200) || response.statusText}`);
+      throw cursorApiError(response.status, body || response.statusText);
     }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;

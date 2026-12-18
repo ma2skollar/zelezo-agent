@@ -232,6 +232,49 @@ test("sync keeps owned agents that Cursor has not listed yet", async () => {
   }
 });
 
+test("a Cursor usage limit is stored on the task as an error", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return new Response(
+        JSON.stringify({
+          error: {
+            code: "usage_limit_exceeded",
+            message: "Your prepaid balance is used up.",
+          },
+        }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    await room.handle("sara-laptop", { type: "join", personId: "sara" });
+    await room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" });
+    const launched = await room.handle("sara-laptop", {
+      type: "assign",
+      taskId: "reply-drafts",
+      assigneeId: "sara",
+      agentId: "__new__",
+    });
+    assert.equal(launched.ok, false);
+    if (launched.ok) return;
+    assert.match(launched.message, /prepaid balance is used up/i);
+    const update = room.snapshot().events.find((event) => event.taskId === "reply-drafts" && event.type === "agent_update");
+    assert.match(update?.body ?? "", /prepaid balance is used up/i);
+    assert.equal(room.snapshot().tasks.find((task) => task.id === "reply-drafts")?.agentId, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("assigning __new__ creates a Grok Build agent and links it", async () => {
   const room = createRoom({
     autostart: false,

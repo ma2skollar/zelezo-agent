@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { isLaunchFailure } from "@/lib/domain/dispatch";
 import { canAssign, liveAgentName, NEW_CURSOR_AGENT, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
 import type { CredentialView, LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
@@ -203,6 +204,7 @@ function TaskCard({
   const latestDispatch = [...room.events]
     .reverse()
     .find((event) => event.taskId === task.id && event.type === "agent_update");
+  const launchFailure = latestDispatch && isLaunchFailure(latestDispatch.body) ? latestDispatch.body : null;
   const assignLabel = pending
     ? launching
       ? "Launching…"
@@ -341,12 +343,22 @@ function TaskCard({
             {!keyReady ? (
               <p className="text-xs text-copper-deep">Connect a Cursor API key in the banner before launching or sending to Grok Build.</p>
             ) : null}
-            {localNote ? (
-              <p role="status" className={cn("text-xs", roomError && pending === false && localNote === roomError ? "text-copper-deep" : "text-muted")}>
+            {localNote && localNote !== launchFailure ? (
+              <p
+                role={isLaunchFailure(localNote) || (roomError != null && localNote === roomError) ? "alert" : "status"}
+                className={cn(
+                  "text-xs",
+                  isLaunchFailure(localNote) || (roomError != null && localNote === roomError) ? "text-copper-deep" : "text-muted",
+                )}
+              >
                 {localNote}
               </p>
             ) : null}
-            {latestDispatch ? (
+            {launchFailure ? (
+              <p role="alert" className="break-words text-xs font-medium text-copper-deep">
+                {launchFailure}
+              </p>
+            ) : latestDispatch ? (
               <p className="break-words text-xs text-muted">Last update: {latestDispatch.body}</p>
             ) : null}
           </div>

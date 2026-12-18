@@ -41,7 +41,7 @@ GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_
 2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
 3. Open **Account** to see who you are and to link Grok with an xAI API key.
 4. Connect a Cursor API key under **Agents**. The room polls that account and lists `bc-…` agents.
-5. Open **Budget** to see token use pulled from that Cursor account. A project manager sees every connected account. A developer sees their own.
+5. Open **Budget** to see that Cursor account’s spend and limit in US dollars, including archived cloud agents. A project manager sees every connected account. A developer sees their own.
 
 ## Event schema
 

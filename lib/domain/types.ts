@@ -185,7 +185,7 @@ export type LiveCursorAgent = {
   ownerId: string | null;
 };
 
-/** Sum of GET /v1/agents/{id}/usage for the agents on one Cursor API key. */
+/** Spend, limit, and token use for one connected Cursor API key. */
 export type CursorAccountBudget = {
   /** Null is the optional shared team key. */
   personId: string | null;
@@ -194,7 +194,19 @@ export type CursorAccountBudget = {
   cacheWriteTokens: number;
   cacheReadTokens: number;
   totalTokens: number;
+  /** Current and archived agents whose usage was summed. */
   agentCount: number;
+  archivedAgentCount: number;
+  /** Charged US cents across those agents. Null when usage responses omitted cost. */
+  chargedCents: number | null;
+  /** On-demand spend in US cents for the current cycle. Null when POST /teams/spend did not return this account. */
+  spendCents: number | null;
+  /** Included plus on-demand spend in US cents. */
+  overallSpendCents: number | null;
+  /** Enforced per-user limit in US dollars. Null when this account has no limit, or the key could not read one. */
+  limitDollars: number | null;
+  /** Why the dollar limit is missing. Null when spend was read. */
+  moneyNote: string | null;
   error: string | null;
 };
 
@@ -206,7 +218,7 @@ export type Snapshot = RoomState & {
   tokens: TokenView[];
   /** Aggregated live pull from each developer's connected Cursor API key (and optional shared key). */
   liveAgents: LiveCursorAgent[];
-  /** Token use pulled from each connected Cursor account (one row per API key). */
+  /** Spend, limits, and token use pulled from each connected Cursor account (one row per API key). */
   cursorUsage: {
     accounts: CursorAccountBudget[];
     lastSyncedAt: string | null;

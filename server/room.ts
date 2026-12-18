@@ -34,6 +34,7 @@ import {
   emptyTokenUsage,
   mergeLiveAgents,
   pullLiveAgents,
+  type CursorAccountMoney,
   type CursorClient,
   type CursorTokenUsage,
 } from "./cursor/client.ts";
@@ -1128,48 +1129,135 @@ export function createRoom(options: RoomOptions = {}) {
 
   async function accountUsage(
     client: CursorClient,
-    agentIds: string[],
-  ): Promise<{ usage: CursorTokenUsage; agentCount: number; error: string | null }> {
-    let usage = emptyTokenUsage();
-    let agentCount = 0;
-    let error: string | null = null;
-    for (const agentId of agentIds) {
-      try {
-        usage = addTokenUsage(usage, await client.getUsage(agentId));
-        agentCount += 1;
-      } catch (failure) {
-        if (!error) error = failure instanceof Error ? failure.message.slice(0, 240) : "Usage could not be read.";
+    agents: Array<{ id: string; archived: boolean }>,
+  ): Promise<{
+    usage: CursorTokenUsage;
+    chargedCents: number | null;
+    agentCount: number;
+    archivedAgentCount: number;
+    error: string | null;
+  }> {
+    const results: Array<{ usage: CursorTokenUsage; chargedCents: number | null; archived: boolean } | { error: string }> = new Array(
+      agents.length,
+    );
+    let cursor = 0;
+    async function pullOne(): Promise<void> {
+      for (;;) {
+        const index = cursor;
+        cursor += 1;
+        const agent = agents[index];
+        if (!agent) return;
+        try {
+          const pulled = await client.getUsage(agent.id);
+          results[index] = { usage: pulled, chargedCents: pulled.chargedCents, archived: agent.archived };
+        } catch (failure) {
+          results[index] = { error: failure instanceof Error ? failure.message.slice(0, 240) : "Usage could not be read." };
+        }
       }
     }
-    return { usage, agentCount, error };
+    const workers = Math.max(1, Math.min(4, agents.length));
+    await Promise.all(Array.from({ length: agents.length === 0 ? 0 : workers }, () => pullOne()));
+    let usage = emptyTokenUsage();
+    let chargedCents = 0;
+    let sawCost = false;
+    let agentCount = 0;
+    let archivedAgentCount = 0;
+    let error: string | null = null;
+    for (const result of results) {
+      if (!result) continue;
+      if ("error" in result) {
+        if (!error) error = result.error;
+        continue;
+      }
+      usage = addTokenUsage(usage, result.usage);
+      if (result.chargedCents != null) {
+        sawCost = true;
+        chargedCents += result.chargedCents;
+      }
+      agentCount += 1;
+      if (result.archived) archivedAgentCount += 1;
+    }
+    return { usage, chargedCents: sawCost ? chargedCents : null, agentCount, archivedAgentCount, error };
+  }
+
+  async function agentsForBudget(
+    client: CursorClient,
+    liveAgentIds: string[],
+  ): Promise<{ agents: Array<{ id: string; archived: boolean }>; error: string | null; truncated: boolean }> {
+    try {
+      const listed = await client.listAllAgents();
+      const current = listed.filter((agent) => agent.id && agent.status !== "ARCHIVED").map((agent) => ({ id: agent.id, archived: false }));
+      const archived = listed.filter((agent) => agent.id && agent.status === "ARCHIVED").map((agent) => ({ id: agent.id, archived: true }));
+      const combined = [...current, ...archived];
+      const cap = 200;
+      return { agents: combined.slice(0, cap), error: null, truncated: combined.length > cap };
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message.slice(0, 240) : "Archived agents could not be listed.";
+      return { agents: liveAgentIds.map((id) => ({ id, archived: false })), error: message, truncated: false };
+    }
+  }
+
+  function budgetRow(
+    personId: string | null,
+    pulled: {
+      usage: CursorTokenUsage;
+      chargedCents: number | null;
+      agentCount: number;
+      archivedAgentCount: number;
+      error: string | null;
+    },
+    money: CursorAccountMoney,
+    listNote: string | null,
+  ): CursorAccountBudget {
+    const note = [money.note, listNote].filter(Boolean).join(" ") || null;
+    return {
+      personId,
+      ...pulled.usage,
+      chargedCents: pulled.chargedCents,
+      spendCents: money.spendCents,
+      overallSpendCents: money.overallSpendCents,
+      limitDollars: money.limitDollars,
+      moneyNote: note,
+      agentCount: pulled.agentCount,
+      archivedAgentCount: pulled.archivedAgentCount,
+      error: pulled.error,
+    };
   }
 
   async function refreshBudgets(
     epoch: number,
-    sources: Array<{ personId: string | null; client: CursorClient; agentIds: string[] }>,
+    sources: Array<{ personId: string | null; client: CursorClient; liveAgentIds: string[] }>,
   ): Promise<void> {
     const interval = options.usagePollMs ?? 60_000;
     const seen = new Set<string>();
     const next: CursorAccountBudget[] = [];
     const kept = new Set<string>();
     for (const source of sources) {
-      const agentIds = source.agentIds.filter((id) => {
-        if (seen.has(id)) return false;
-        seen.add(id);
-        return true;
-      });
       const key = source.personId ?? "shared";
       kept.add(key);
-      const signature = agentIds.slice().sort().join("\n");
+      const listed = await agentsForBudget(source.client, source.liveAgentIds);
+      if (epoch !== syncEpoch) return;
+      const agents = listed.agents.filter((agent) => {
+        if (seen.has(agent.id)) return false;
+        seen.add(agent.id);
+        return true;
+      });
+      const signature = agents
+        .map((agent) => `${agent.archived ? "a" : "c"}:${agent.id}`)
+        .sort()
+        .join("\n");
       const fresh = usageFresh.get(key);
       const previous = cursorBudgets.find((account) => account.personId === source.personId);
       if (fresh && fresh.signature === signature && Date.now() - fresh.at < interval && previous) {
         next.push(previous);
         continue;
       }
-      const pulled = await accountUsage(source.client, agentIds);
+      const [pulled, money] = await Promise.all([accountUsage(source.client, agents), source.client.getAccountMoney()]);
       if (epoch !== syncEpoch) return;
-      next.push({ personId: source.personId, ...pulled.usage, agentCount: pulled.agentCount, error: pulled.error });
+      const listNote = [listed.error, listed.truncated ? "Usage covers the 200 newest current and archived agents." : null]
+        .filter(Boolean)
+        .join(" ");
+      next.push(budgetRow(source.personId, pulled, money, listNote || null));
       usageFresh.set(key, { signature, at: Date.now() });
     }
     if (epoch !== syncEpoch) return;
@@ -1192,14 +1280,14 @@ export function createRoom(options: RoomOptions = {}) {
       return;
     }
     const batches: LiveCursorAgent[][] = [];
-    const sources: Array<{ personId: string | null; client: CursorClient; agentIds: string[] }> = [];
+    const sources: Array<{ personId: string | null; client: CursorClient; liveAgentIds: string[] }> = [];
     const errors: string[] = [];
     for (const [personId, key] of personCursorKeys) {
       try {
         const client = createCursorClient(key);
         const batch = await pullLiveAgents(client, cursorOwners, personId);
         batches.push(batch);
-        sources.push({ personId, client, agentIds: batch.map((agent) => agent.id) });
+        sources.push({ personId, client, liveAgentIds: batch.map((agent) => agent.id) });
       } catch (error) {
         const who = state.people.find((person) => person.id === personId)?.name ?? personId;
         errors.push(`${who}: ${error instanceof Error ? error.message : "sync failed"}`);
@@ -1209,7 +1297,7 @@ export function createRoom(options: RoomOptions = {}) {
       try {
         const batch = await pullLiveAgents(sharedCursorClient, cursorOwners, null);
         batches.push(batch);
-        sources.push({ personId: null, client: sharedCursorClient, agentIds: batch.map((agent) => agent.id) });
+        sources.push({ personId: null, client: sharedCursorClient, liveAgentIds: batch.map((agent) => agent.id) });
       } catch (error) {
         errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
       }

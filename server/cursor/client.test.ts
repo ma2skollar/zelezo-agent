@@ -71,7 +71,81 @@ test("getUsage reads totalUsage for one agent on the Cursor account", async () =
   const usage = await client.getUsage("bc-sara-1");
   assert.equal(usage.totalTokens, 24);
   assert.equal(usage.inputTokens, 10);
+  assert.equal(usage.chargedCents, null);
   assert.equal(urls[0], "https://api.cursor.com/v1/agents/bc-sara-1/usage");
+});
+
+test("getUsage reads charged cents, and listAllAgents includes archived pages", async () => {
+  const urls: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    urls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url.includes("/usage")) {
+      return new Response(
+        JSON.stringify({
+          totalUsage: { inputTokens: 1, outputTokens: 1, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 2 },
+          cost: { rawCostCents: 10, chargedCents: 12.5 },
+          runs: [],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/v1/me")) {
+      return new Response(JSON.stringify({ userEmail: "Sara@Lindenhof.test" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/teams/spend")) {
+      return new Response(
+        JSON.stringify({
+          teamMemberSpend: [
+            { email: "other@lindenhof.test", spendCents: 10, overallSpendCents: 10, effectivePerUserLimitDollars: 5 },
+            {
+              email: "sara@lindenhof.test",
+              spendCents: 2450.5,
+              overallSpendCents: 3200.25,
+              monthlyLimitDollars: 200,
+              effectivePerUserLimitDollars: 100,
+            },
+          ],
+          totalPages: 1,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("cursor=page-2")) {
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "bc-old", name: "Old draft", status: "ARCHIVED", url: "", createdAt: "", updatedAt: "" }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        items: [{ id: "bc-sara-1", name: "Reply drafts", status: "ACTIVE", url: "", createdAt: "", updatedAt: "" }],
+        nextCursor: "page-2",
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  };
+  const client = createCursorClient("test-key", fetchImpl, "https://api.cursor.com");
+  const usage = await client.getUsage("bc-sara-1");
+  assert.equal(usage.chargedCents, 12.5);
+  const agents = await client.listAllAgents();
+  assert.deepEqual(
+    agents.map((agent) => agent.id),
+    ["bc-sara-1", "bc-old"],
+  );
+  assert.equal(agents[1]?.status, "ARCHIVED");
+  assert.equal(urls.some((url) => url.includes("includeArchived=true")), true);
+  const money = await client.getAccountMoney();
+  assert.equal(money.available, true);
+  assert.equal(money.spendCents, 2450.5);
+  assert.equal(money.overallSpendCents, 3200.25);
+  assert.equal(money.limitDollars, 100);
+  assert.equal(money.note, null);
 });
 
 test("sendRun steers a busy agent and follows up when the run is idle", async () => {

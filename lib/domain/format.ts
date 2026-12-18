@@ -1,3 +1,13 @@
+export function formatUsdFromCents(cents: number): string {
+  if (!Number.isFinite(cents)) return "$0.00";
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+}
+
+export function formatUsd(dollars: number): string {
+  if (!Number.isFinite(dollars)) return "$0.00";
+  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(dollars);
+}
+
 export function formatTokens(value: number): string {
   if (!Number.isFinite(value)) return "0";
   const abs = Math.abs(value);

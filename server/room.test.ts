@@ -406,3 +406,118 @@ test("Budget sums usage from each person's Cursor account", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("Budget includes archived agents and the account dollar limit", async () => {
+  const room = createRoom({
+    autostart: false,
+    env: {},
+    cursorClient: null,
+    cursorPollMs: 60_000,
+    usagePollMs: 0,
+  });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/v1/me")) {
+      return new Response(JSON.stringify({ userEmail: "sara@lindenhof.test" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/teams/spend")) {
+      return new Response(
+        JSON.stringify({
+          teamMemberSpend: [
+            {
+              email: "sara@lindenhof.test",
+              spendCents: 1500,
+              overallSpendCents: 4000,
+              effectivePerUserLimitDollars: 50,
+            },
+          ],
+          totalPages: 1,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.endsWith("/usage")) {
+      const archived = url.includes("bc-archived");
+      return new Response(
+        JSON.stringify({
+          totalUsage: {
+            inputTokens: archived ? 3 : 10,
+            outputTokens: 1,
+            cacheWriteTokens: 0,
+            cacheReadTokens: 0,
+            totalTokens: archived ? 4 : 11,
+          },
+          cost: { chargedCents: archived ? 80 : 120 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/v1/agents?") && url.includes("includeArchived=true")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-sara-1",
+              name: "Sara reply drafts",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-sara-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+            },
+            {
+              id: "bc-archived",
+              name: "Old draft",
+              status: "ARCHIVED",
+              url: "https://cursor.com/agents/bc-archived",
+              createdAt: "2026-12-01T12:00:00.000Z",
+              updatedAt: "2026-12-02T12:00:00.000Z",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("/v1/agents?")) {
+      return new Response(
+        JSON.stringify({
+          items: [
+            {
+              id: "bc-sara-1",
+              name: "Sara reply drafts",
+              status: "ACTIVE",
+              url: "https://cursor.com/agents/bc-sara-1",
+              createdAt: "2026-12-18T12:00:00.000Z",
+              updatedAt: "2026-12-18T12:05:00.000Z",
+              latestRunId: null,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: userId.sara });
+    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
+    await room.syncCursor();
+    const snap = room.snapshot();
+    assert.equal(snap.liveAgents.some((agent) => agent.id === "bc-archived"), false);
+    const sara = snap.cursorUsage.accounts.find((account) => account.personId === userId.sara);
+    assert.equal(sara?.agentCount, 2);
+    assert.equal(sara?.archivedAgentCount, 1);
+    assert.equal(sara?.totalTokens, 15);
+    assert.equal(sara?.chargedCents, 200);
+    assert.equal(sara?.spendCents, 1500);
+    assert.equal(sara?.overallSpendCents, 4000);
+    assert.equal(sara?.limitDollars, 50);
+    assert.equal(sara?.moneyNote, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -6,6 +6,14 @@ import type { AgentSession, RoomState, Turn } from "@/lib/domain/types";
 
 type Payload = { sessions?: AgentSession[]; turns: Turn[]; nextCursor: string | null };
 
+/** How many query/output lines the Logs section paints. Storage keeps the rest. */
+const RECENT_LOGS = 10;
+
+function newestTurnFirst(a: Turn, b: Turn): number {
+  const byTime = b.createdAt.localeCompare(a.createdAt);
+  return byTime !== 0 ? byTime : b.seq - a.seq;
+}
+
 export function TranscriptPanel({
   room,
   seat,
@@ -25,6 +33,7 @@ export function TranscriptPanel({
   const [error, setError] = useState<string | null>(null);
   const viewer = room.people.find((person) => person.id === seat);
   const canBrowsePeople = viewer?.role === "pm" || viewer?.role === "admin";
+  const showRecentOnly = !embedded;
 
   useEffect(() => {
     if (!seat) return;
@@ -32,10 +41,13 @@ export function TranscriptPanel({
     if (!subject) return;
     let cancelled = false;
     const load = async () => {
+      const params = new URLSearchParams();
+      if (showRecentOnly) params.set("limit", String(RECENT_LOGS));
+      const query = params.size > 0 ? `?${params.toString()}` : "";
       const path =
         mode === "person"
-          ? `/api/people/${encodeURIComponent(subject)}/transcript`
-          : `/api/tasks/${encodeURIComponent(subject)}/transcript`;
+          ? `/api/people/${encodeURIComponent(subject)}/transcript${query}`
+          : `/api/tasks/${encodeURIComponent(subject)}/transcript${query}`;
       const response = await fetch(path, { headers: { "x-zelezo-person": seat } });
       const body = (await response.json()) as Payload & { error?: string };
       if (cancelled) return;
@@ -51,7 +63,7 @@ export function TranscriptPanel({
     return () => {
       cancelled = true;
     };
-  }, [seat, taskId, personId, mode, room.tasks, room.questions]);
+  }, [seat, taskId, personId, mode, room.tasks, room.questions, showRecentOnly]);
 
   async function older() {
     if (!seat || !payload?.nextCursor) return;
@@ -76,7 +88,12 @@ export function TranscriptPanel({
   return (
     <section aria-label={embedded ? "Task transcript" : "Chat logs"} className="min-w-0">
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <h2 className={embedded ? "text-lg font-medium" : "font-display text-3xl"}>{embedded ? "Transcript" : "Logs"}</h2>
+        <div>
+          <h2 className={embedded ? "text-lg font-medium" : "font-display text-3xl"}>{embedded ? "Transcript" : "Logs"}</h2>
+          {showRecentOnly ? (
+            <p className="mt-1 text-sm text-muted">Ten most recent queries and outputs. Older logs stay saved.</p>
+          ) : null}
+        </div>
         {embedded ? null : (
           <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
             <label className="flex min-w-0 flex-col gap-1 text-sm text-muted">
@@ -132,7 +149,7 @@ export function TranscriptPanel({
           {error}
         </p>
       ) : null}
-      {payload?.nextCursor ? (
+      {!showRecentOnly && payload?.nextCursor ? (
         <button type="button" onClick={() => void older()} className="mb-3 text-sm text-copper-deep">
           Load older turns
         </button>
@@ -155,7 +172,7 @@ export function TranscriptPanel({
             </ul>
           ) : null}
           <ol className="flex flex-col gap-2">
-            {payload.turns.map((turn) => (
+            {(showRecentOnly ? [...payload.turns].sort(newestTurnFirst).slice(0, RECENT_LOGS) : payload.turns).map((turn) => (
               <li key={turn.id} className="rounded-2xl bg-paper px-4 py-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-copper-deep">
                   {turn.role}

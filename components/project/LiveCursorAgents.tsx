@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { roleLabel } from "@/lib/domain/catalog";
 import { personName } from "@/lib/domain/lookup";
@@ -44,33 +45,27 @@ export function LiveCursorAgents({
   const unclaimed = room.liveAgents.filter((agent) => !agent.ownerId);
   const others = room.liveAgents.filter((agent) => agent.ownerId && agent.ownerId !== seat);
   const showAll = seated?.role === "pm" || seated?.role === "admin";
-  const connectedNames = room.cursorSync.connectedPersonIds
-    .map((id) => personName(room.people, id))
-    .join(", ");
 
   return (
     <section aria-label="Live Grok Build agents" className="min-w-0">
       <h2 className="font-display text-3xl">Live from Cursor</h2>
       <p className="mt-1 text-sm text-muted">
-        Agents pulled from Cursor (<span className="font-mono text-xs">bc-…</span>). Add your API key in the form above.
+        Agents loaded from the Cursor API key on your account (<span className="font-mono text-xs">bc-…</span>).
       </p>
 
       <div className="mt-3 rounded-2xl border border-line bg-paper px-4 py-3">
-        {!seat ? (
-          <p className="text-sm text-muted">Pick a seat to connect a Cursor API key and see your agents here.</p>
-        ) : connected ? (
+        {connected ? (
           <p className="text-sm">
-            {seated?.name}’s key is connected. Your agents appear under <span className="font-medium">My agents</span>.
+            {seated?.name}’s key is on the account. Agents from that key appear under <span className="font-medium">My agents</span>.
           </p>
         ) : (
           <p className="text-sm text-muted">
-            No key for {seated?.name} yet. Paste it in the form above.
+            No Cursor API key on this account yet.{" "}
+            <Link href="/account" className="text-copper-deep underline">
+              Add it on Account
+            </Link>{" "}
+            and the agents from that key load here.
           </p>
-        )}
-        {room.cursorSync.connectedPersonIds.length > 0 ? (
-          <p className="mt-2 text-xs text-muted">Keys connected for: {connectedNames}</p>
-        ) : (
-          <p className="mt-2 text-xs text-muted">No developer keys connected yet. Optional shared team key: CLOUD_AGENTS_API_KEY.</p>
         )}
       </div>
 
@@ -85,7 +80,7 @@ export function LiveCursorAgents({
 
       <AgentGroup
         title={seat ? "My agents" : "Claimed agents"}
-        empty="No agents for this seat yet. Add your Cursor key above, or wait for a sync."
+        empty={connected ? "No agents on this Cursor account yet." : "Add a Cursor API key on Account to load agents here."}
         agents={mine}
         room={room}
         seated={seated}

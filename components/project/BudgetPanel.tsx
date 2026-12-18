@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { formatTokens, formatUsd, formatUsdFromCents, formatWhen } from "@/lib/domain/format";
 import { personName } from "@/lib/domain/lookup";
 import type { CursorAccountBudget, Person, Snapshot } from "@/lib/domain/types";
@@ -111,7 +112,12 @@ export function BudgetPanel({ room, person }: { room: Snapshot; person: Person |
         dollars and does not return euro amounts.
       </p>
       {!room.cursorSync.configured ? (
-        <p className="mt-4 text-sm text-muted">Connect a Cursor API key under Agents to pull this account’s spend and limit.</p>
+        <p className="mt-4 text-sm text-muted">
+          <Link href="/account" className="text-copper-deep underline">
+            Add a Cursor API key on Account
+          </Link>{" "}
+          to pull this account’s spend and limit.
+        </p>
       ) : null}
       {room.cursorSync.configured && accounts.length === 0 ? (
         <p className="mt-4 text-sm text-muted">Spend has not synced yet.</p>

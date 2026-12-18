@@ -21,8 +21,9 @@ export default function Home() {
             See the team’s real Grok Build agents in one room.
           </h1>
           <p className="mt-5 max-w-xl text-lg leading-8 text-muted">
-            Developers connect their own Cursor API keys. Zelezo pulls live <span className="font-mono text-base">bc-…</span>{" "}
-            agents from Cursor. An admin maps each GitHub username to a role before that person can sign in.
+            Each person adds a Cursor API key on their account. Zelezo loads live{" "}
+            <span className="font-mono text-base">bc-…</span> agents from that key. An admin maps each GitHub username to a
+            role before that person can sign in.
           </p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link href="/login" className={cn(buttonVariants({ size: "lg" }))}>

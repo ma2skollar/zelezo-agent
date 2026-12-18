@@ -2,7 +2,7 @@
 
 zelezo is a project room for a team and its **Grok Build** coding agents. The client request, the tasks, and live agent status from Cursor sit in one place. People steer from the browser: add a task, assign a person and a live Cursor agent, or answer a question. Nobody has to read a terminal.
 
-The running app starts from an empty project. Agents appear only after a developer connects their Cursor API key and the room pulls `bc-…` agents from Cursor. The Hausverwaltung Lindenhof sample is not loaded on boot. `npm run seed:lindenhof` writes it into an empty MongoDB project (`--force` replaces an existing board).
+The running app starts from an empty project. Agents appear after a person saves a Cursor API key on **Account** and the room pulls `bc-…` agents from that key. The Hausverwaltung Lindenhof sample is not loaded on boot. `npm run seed:lindenhof` writes it into an empty MongoDB project (`--force` replaces an existing board).
 
 ## Run
 
@@ -33,14 +33,14 @@ The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the
 
 A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys and Cursor keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. The browser keeps only the sign-in cookie. API keys are sealed on the user document.
 
-GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person links Grok from **Account** by saving an xAI API key.
+GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person saves a Cursor API key for Grok Build on **Account**. An optional xAI model key is saved there too.
 
 ## What you can do
 
 1. Sign in as the platform admin and map a GitHub username to admin, project manager, or developer (for example `ma2skollar` as developer).
 2. Sign in with that GitHub account. A developer sees their own tasks, agents, and keys. A project manager sees the project and can create and assign tasks.
-3. Open **Account** to see who you are and to link Grok with an xAI API key.
-4. Connect a Cursor API key under **Agents**. The room polls that account and lists `bc-…` agents.
+3. Open **Account** and save a Cursor API key. That is the only place to add it. An xAI model key can be saved on the same page.
+4. Open **Agents**. The room polls that Cursor key and lists its `bc-…` agents.
 5. Open **Budget** to see that Cursor account’s spend and limit in US dollars, including archived cloud agents. A project manager sees every connected account. A developer sees their own.
 
 ## Event schema
@@ -98,7 +98,7 @@ Sara and Tom each run agents in **their own** Cursor / Grok Build account. Zelez
 
 **Mechanism**
 
-1. Each developer sits as themselves and **connects their own Cursor API key** in **Live from Cursor** (key stays on the server; never sent out in snapshots).
+1. Each developer saves their own Cursor API key on **Account** (the key stays on the server; never sent out in snapshots). **Agents** then loads the agents from that key.
 2. The room polls `GET https://api.cursor.com/v1/agents` **once per connected key** and merges the results.
 3. Agents pulled with Sara’s key are owned by Sara (`bc-…` id); Tom’s by Tom. The whole team sees everyone’s live status; each person also has **My agents**.
 4. Optional: `CLOUD_AGENTS_API_KEY` as a shared/team key for agents that still need a manual claim/assign.

@@ -540,8 +540,8 @@ export function createRoom(options: RoomOptions = {}) {
       return {
         ok: false,
         message: launchNew
-          ? "Connect a Cursor API key before launching a new Grok Build agent."
-          : "Connect a Cursor API key so the task can be sent to Grok Build.",
+          ? "Add a Cursor API key on Account before launching a new Grok Build agent."
+          : "Add a Cursor API key on Account so the task can be sent to Grok Build.",
       };
     }
 
@@ -865,7 +865,7 @@ export function createRoom(options: RoomOptions = {}) {
       return { ok: false, message: "That Cursor agent is not in the live list yet. Wait for the next sync." };
     }
     if (!live && !hasCursorSources()) {
-      return { ok: false, message: "Connect a Cursor API key first." };
+      return { ok: false, message: "Add a Cursor API key on Account first." };
     }
     if (ownerId === null) {
       if (actor.role === "developer" && cursorOwners[cursorAgentId] !== actor.id) {
@@ -1046,7 +1046,7 @@ export function createRoom(options: RoomOptions = {}) {
       return { ok: false, message: "Only the project manager or the agent’s owner can send a command." };
     }
     const client = cursorClientFor(agentId);
-    if (!client) return { ok: false, message: "Connect a Cursor API key before sending a command." };
+    if (!client) return { ok: false, message: "Add a Cursor API key on Account before sending a command." };
     const clean = text.trim();
     if (!clean) return { ok: false, message: "Write a command first." };
     try {
@@ -1437,6 +1437,8 @@ export function createRoom(options: RoomOptions = {}) {
       return seats.size > 0;
     },
     flushed: () => tail,
+    connectCursor,
+    disconnectCursor,
     saveCredential,
     revokeCredential,
     revokeToken,

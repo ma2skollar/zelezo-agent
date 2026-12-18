@@ -16,7 +16,9 @@ export default async function AccountPage() {
   const room = await readyRoom();
   const person = room.snapshot().people.find((item) => item.id === session.personId);
   if (!person) redirect("/login");
-  const grokLinked = room.snapshot().credentials.some((item) => item.provider === "xai" && item.ownerPersonId === person.id);
+  const snapshot = room.snapshot();
+  const grokLinked = snapshot.credentials.some((item) => item.provider === "xai" && item.ownerPersonId === person.id);
+  const cursorLinked = snapshot.cursorSync.connectedPersonIds.includes(person.id);
   return (
     <AccountPanel
       name={person.name}
@@ -24,6 +26,7 @@ export default async function AccountPage() {
       githubLogin={session.githubLogin}
       platformAdmin={session.kind === "admin"}
       grokLinked={grokLinked}
+      cursorLinked={cursorLinked}
     />
   );
 }

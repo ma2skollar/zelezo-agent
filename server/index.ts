@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import next from "next";
+import { handleApi } from "./api.ts";
+import { bootRoom } from "./boot.ts";
 import { attachRealtime } from "./realtime.ts";
-import { createRoom } from "./room.ts";
 
 function option(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -20,7 +21,10 @@ if (!Number.isInteger(port) || port < 1) {
 }
 
 const dev = process.env.NODE_ENV !== "production";
-const room = createRoom();
+const room = await bootRoom(process.env);
+if (!process.env.ZELEZO_SECRET_KEY) {
+  console.warn("ZELEZO_SECRET_KEY is unset. Saved model keys will not reopen after a restart.");
+}
 
 let handleRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (_req, res) => {
   res.statusCode = 503;
@@ -42,15 +46,7 @@ const handle = app.getRequestHandler();
 attachRealtime(server, room);
 
 handleRequest = async (req, res) => {
-  const path = (req.url || "/").split("?")[0];
-  if (req.method === "GET" && path === "/api/room") {
-    res.writeHead(200, {
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store",
-    });
-    res.end(JSON.stringify(room.snapshot()));
-    return;
-  }
+  if (await handleApi(req, res, room)) return;
   await handle(req, res);
 };
 
@@ -62,3 +58,4 @@ await new Promise<void>((resolve) => {
 const shownHost = hostname === "0.0.0.0" ? "localhost" : hostname;
 console.log(`zelezo room at http://${shownHost}:${port}`);
 console.log("Agents appear only after a developer connects a Cursor API key (Live from Cursor).");
+console.log(process.env.MONGODB_URI ? "Room storage is MongoDB." : "Room storage is in memory.");

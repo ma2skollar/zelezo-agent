@@ -9,15 +9,19 @@ import { ConnectCursorKey } from "./ConnectCursorKey";
 import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { QuestionList } from "./QuestionList";
+import { SetupPanel } from "./SetupPanel";
 import { TaskBoard } from "./TaskBoard";
+import { TranscriptPanel } from "./TranscriptPanel";
 import { useRoom } from "./useRoom";
 import { cn } from "@/lib/utils";
 
 const SEAT_KEY = "zelezo-seat";
 const tabs = [
   { id: "tasks", label: "Tasks" },
+  { id: "logs", label: "Logs" },
   { id: "agents", label: "Agents" },
   { id: "activity", label: "Activity" },
+  { id: "setup", label: "Setup" },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
@@ -158,18 +162,33 @@ export function ProjectRoom() {
                   seat={seat}
                   canAct={canAct}
                   canCreate={canAddTasks}
+                  credentials={snapshot.credentials}
                   onCreate={(title) => send({ type: "create_task", title })}
-                  onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
+                  onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
+                    send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
+                  }
+                  onStart={(taskId, credentialId, model) => send({ type: "start_agent", taskId, credentialId, model })}
+                  onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
+                  canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
                 <ActivityFeed room={snapshot} />
+                <SetupPanel
+                  seat={seat}
+                  credentials={snapshot.credentials}
+                  tokens={snapshot.tokens}
+                  onSaved={() => undefined}
+                />
               </div>
-              <LiveCursorAgents
-                room={snapshot}
-                seat={seat}
-                seated={seated}
-                canAct={canAct}
-                onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
-              />
+              <div className="flex min-w-0 flex-col gap-8">
+                <LiveCursorAgents
+                  room={snapshot}
+                  seat={seat}
+                  seated={seated}
+                  canAct={canAct}
+                  onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                />
+                <TranscriptPanel room={snapshot} seat={seat} />
+              </div>
             </div>
             <div className="min-w-0 lg:hidden">
               {tab === "tasks" ? (
@@ -178,10 +197,17 @@ export function ProjectRoom() {
                   seat={seat}
                   canAct={canAct}
                   canCreate={canAddTasks}
+                  credentials={snapshot.credentials}
                   onCreate={(title) => send({ type: "create_task", title })}
-                  onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
+                  onAssign={(taskId, assigneeId, agentId, assigneeIds) =>
+                    send({ type: "assign", taskId, assigneeId, agentId, assigneeIds })
+                  }
+                  onStart={(taskId, credentialId, model) => send({ type: "start_agent", taskId, credentialId, model })}
+                  onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
+                  canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
               ) : null}
+              {tab === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
               {tab === "agents" ? (
                 <LiveCursorAgents
                   room={snapshot}
@@ -192,6 +218,14 @@ export function ProjectRoom() {
                 />
               ) : null}
               {tab === "activity" ? <ActivityFeed room={snapshot} /> : null}
+              {tab === "setup" ? (
+                <SetupPanel
+                  seat={seat}
+                  credentials={snapshot.credentials}
+                  tokens={snapshot.tokens}
+                  onSaved={() => undefined}
+                />
+              ) : null}
             </div>
           </>
         ) : null}

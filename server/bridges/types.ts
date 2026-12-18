@@ -13,7 +13,7 @@ export type BridgeContext = {
   ask: (input: { agentId: string; taskId: string; personId: string; body: string; choices: string[] }) => void;
 };
 
-export type BridgeKind = "mock" | "grok";
+export type BridgeKind = "mock" | "sdk" | "external";
 
 export interface AgentBridge {
   readonly id: string;

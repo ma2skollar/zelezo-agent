@@ -2,10 +2,12 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { canAssign, liveAgentName, personName } from "@/lib/domain/lookup";
+import { canAssign, liveAgentName, peopleNames } from "@/lib/domain/lookup";
 import { statusLabel, statusOrder } from "@/lib/domain/status";
-import type { LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
+import type { CredentialView, LiveCursorAgent, Person, Snapshot, Task, TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
+import { QuestionList } from "./QuestionList";
+import { TranscriptPanel } from "./TranscriptPanel";
 
 const columnTone: Record<TaskStatus, string> = {
   up_next: "border-line",
@@ -21,16 +23,27 @@ export function TaskBoard({
   canCreate,
   onCreate,
   onAssign,
+  credentials,
+  onStart,
+  onAnswer,
+  canAnswer,
 }: {
   room: Snapshot;
   seat: string | null;
   canAct: boolean;
   canCreate: boolean;
   onCreate: (title: string) => void;
-  onAssign: (taskId: string, assigneeId: string, agentId: string | null) => void;
+  onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
+  credentials: CredentialView[];
+  onStart: (taskId: string, credentialId: string, model?: string) => void;
+  onAnswer: (questionId: string, text: string) => void;
+  canAnswer: (questionPersonId: string) => boolean;
 }) {
   const [title, setTitle] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
   const seated = room.people.find((person) => person.id === seat);
+  const openTask = room.tasks.find((task) => task.id === openId) ?? null;
+  const openSessions = room.sessions.filter((session) => session.taskId === openId);
 
   return (
     <section aria-label="Task board" className="min-w-0">
@@ -84,6 +97,11 @@ export function TaskBoard({
                     canAct={canAct}
                     onAssign={onAssign}
                     tone={columnTone[status]}
+                    credentials={credentials}
+                    seat={seat}
+                    onStart={onStart}
+                    open={openId === task.id}
+                    onOpen={() => setOpenId((current) => (current === task.id ? null : task.id))}
                   />
                 ))}
               </div>
@@ -91,6 +109,39 @@ export function TaskBoard({
           );
         })}
       </div>
+      {openTask ? (
+        <section aria-label={`${openTask.title} detail`} className="mt-4 rounded-[28px] border border-line bg-card p-4">
+          <h3 className="text-lg leading-7">{openTask.title}</h3>
+          <p className="mt-2 text-sm text-muted">
+            {peopleNames(
+              room.people,
+              openTask.assigneeIds.length > 0 ? openTask.assigneeIds : openTask.assigneeId ? [openTask.assigneeId] : [],
+            )}{" "}
+            · {liveAgentName(room.liveAgents, openTask.agentId)}
+          </p>
+          <ul className="mt-3 flex flex-col gap-2">
+            {openSessions.length === 0 ? <li className="text-sm text-muted">No live session on this task.</li> : null}
+            {openSessions.map((session) => (
+              <li key={session.id} className="text-sm">
+                {session.provider} · {session.model} · {session.status}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4">
+            <QuestionList
+              room={room}
+              seat={seat}
+              canAct={canAct}
+              canAnswer={canAnswer}
+              onAnswer={onAnswer}
+              taskId={openTask.id}
+            />
+          </div>
+          <div className="mt-4">
+            <TranscriptPanel room={room} seat={seat} taskId={openTask.id} embedded />
+          </div>
+        </section>
+      ) : null}
     </section>
   );
 }
@@ -103,14 +154,24 @@ function TaskCard({
   canAct,
   onAssign,
   tone,
+  credentials,
+  seat,
+  onStart,
+  open,
+  onOpen,
 }: {
   room: Snapshot;
   liveAgents: LiveCursorAgent[];
   task: Task;
   seated: Person | undefined;
   canAct: boolean;
-  onAssign: (taskId: string, assigneeId: string, agentId: string | null) => void;
+  onAssign: (taskId: string, assigneeId: string, agentId: string | null, assigneeIds: string[]) => void;
   tone: string;
+  credentials: CredentialView[];
+  seat: string | null;
+  onStart: (taskId: string, credentialId: string, model?: string) => void;
+  open: boolean;
+  onOpen: () => void;
 }) {
   const defaultAssignee =
     seated?.role === "developer" ? seated.id : (task.assigneeId ?? room.people[0]?.id ?? "");
@@ -122,14 +183,22 @@ function TaskCard({
       ? task.agentId
       : (ownedAgents.find((agent) => agent.ownerId === defaultAssignee)?.id ?? "");
   const [assigneeId, setAssigneeId] = useState(defaultAssignee);
+  const [alsoId, setAlsoId] = useState("");
   const [agentId, setAgentId] = useState(defaultAgent);
+  const [credentialId, setCredentialId] = useState("");
+  const mine = credentials.filter((item) => item.ownerPersonId === null || item.ownerPersonId === seat);
   const assignAllowed = canAct && canAssign(seated, assigneeId, agentId || null, liveAgents);
 
   return (
     <article className={cn("min-w-0 rounded-2xl border bg-card p-3", tone)}>
-      <h4 className="break-words font-medium leading-6">{task.title}</h4>
+      <h4 className="break-words font-medium leading-6">
+        <button type="button" onClick={onOpen} aria-expanded={open} className="text-left">
+          {task.title}
+        </button>
+      </h4>
       <p className="mt-2 break-words text-sm text-muted">
-        {personName(room.people, task.assigneeId)} · {liveAgentName(liveAgents, task.agentId)}
+        {peopleNames(room.people, task.assigneeIds.length > 0 ? task.assigneeIds : task.assigneeId ? [task.assigneeId] : [])} ·{" "}
+        {liveAgentName(liveAgents, task.agentId)}
       </p>
       {task.status === "done" ? null : (
         <form
@@ -137,7 +206,8 @@ function TaskCard({
           onSubmit={(event) => {
             event.preventDefault();
             if (!assigneeId || !assignAllowed) return;
-            onAssign(task.id, assigneeId, agentId || null);
+            const assigneeIds = [...new Set([assigneeId, alsoId].filter(Boolean))];
+            onAssign(task.id, assigneeId, agentId || null, assigneeIds);
           }}
         >
           <div className="flex min-w-0 flex-col gap-2">
@@ -163,6 +233,28 @@ function TaskCard({
                   </option>
                 ))}
             </select>
+            {seated?.role === "admin" || seated?.role === "pm" ? (
+              <>
+                <label className="sr-only" htmlFor={`also-${task.id}`}>
+                  Also assign {task.title}
+                </label>
+                <select
+                  id={`also-${task.id}`}
+                  value={alsoId}
+                  onChange={(event) => setAlsoId(event.target.value)}
+                  className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
+                >
+                  <option value="">No second developer</option>
+                  {room.people
+                    .filter((person) => person.id !== assigneeId)
+                    .map((person) => (
+                      <option key={person.id} value={person.id}>
+                        Also {person.name}
+                      </option>
+                    ))}
+                </select>
+              </>
+            ) : null}
             <label className="sr-only" htmlFor={`agent-${task.id}`}>
               Cursor agent for {task.title}
             </label>
@@ -185,6 +277,37 @@ function TaskCard({
           </div>
           <Button type="submit" variant="secondary" size="sm" disabled={!assignAllowed} aria-label={`Assign ${task.title}`}>
             Assign
+          </Button>
+        </form>
+      )}
+      {task.status === "done" || mine.length === 0 ? null : (
+        <form
+          className="mt-3 flex min-w-0 flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!credentialId) return;
+            const credential = mine.find((item) => item.id === credentialId);
+            onStart(task.id, credentialId, credential?.defaultModel);
+          }}
+        >
+          <label className="sr-only" htmlFor={`key-${task.id}`}>
+            Model key for {task.title}
+          </label>
+          <select
+            id={`key-${task.id}`}
+            value={credentialId}
+            onChange={(event) => setCredentialId(event.target.value)}
+            className="h-8 w-full min-w-0 rounded-full border border-line bg-paper px-3 text-xs"
+          >
+            <option value="">Run with a saved key</option>
+            {mine.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label} · {item.defaultModel}
+              </option>
+            ))}
+          </select>
+          <Button type="submit" size="sm" disabled={!canAct || !credentialId} aria-label={`Run ${task.title}`}>
+            Run model
           </Button>
         </form>
       )}

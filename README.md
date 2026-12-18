@@ -16,7 +16,7 @@ npm run dev
 
 Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
 
-The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`; the Fluid function in `app/api/realtime/route.ts` upgrades the socket and keeps the room in that instance. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
+The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`. The Fluid function in `app/api/realtime/route.ts` upgrades the socket, and `app/api/[...path]/route.ts` with `app/mcp/route.ts` serves the room HTTP API on that same instance: transcripts, credentials, tokens, the OpenAI-compatible proxy, ingest, and MCP. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
 
 ```bash
 npm test   # domain, room, and two-socket checks
@@ -25,7 +25,7 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory. Restarting the process restores the Lindenhof seed (people and tasks; agents come back on the next Cursor sync).
+The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), events, sessions, and chat turns survive a restart. A set URI that cannot connect fails startup instead of dropping back to memory. Saved model keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed (people and tasks; live Cursor agents come back on the next sync). Cursor API keys from **Live from Cursor** stay in server memory and are not written to MongoDB.
 
 ## What you can do
 
@@ -48,10 +48,17 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 | `agent_update` | What an agent is doing | `agentId`, `taskId`, `body` |
 | `question` | An agent needs a decision | `agentId`, `taskId`, `personId`, `body`, `choices` |
 | `answer` | Someone answered in the room | `questionId`, `body` |
+| `session_started` | An agent session opened on a task | `taskId`, `sessionId`, `body` |
+| `session_ended` | That session closed | `taskId`, `sessionId` |
+| `credential_set` | Someone saved a model key (the secret is not in the log) | `body` |
 
 Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
 
-Wire messages from a browser include `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, and `claim_agent`. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, `claim_agent`, `set_credential`, `revoke_credential`, `start_agent`, and `bind_session`. `assign` takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+
+Chat turns are not part of the snapshot. `GET /api/tasks/:id/transcript` returns sessions and turns. A project manager can read every log. A developer can read logs for tasks they are assigned to, and their own.
+
+`POST /api/credentials` stores an encrypted provider key. `POST /api/tokens` mints a `zl_live_…` token (shown once) for the proxy, MCP, and ingest. `POST /api/proxy/v1/chat/completions` is an OpenAI-compatible proxy: send `Authorization: Bearer <token>` and a model id such as `openai:gpt-4.1-mini`. Bind the task with `X-Zelezo-Task-Id`, `POST /api/proxy/v1/t/:taskId/chat/completions`, or MCP `bind_task`. `POST /mcp` is a Streamable HTTP MCP endpoint with `list_tasks`, `get_task_context`, `bind_task`, `post_update`, `set_status`, `ask_team`, and `get_answer`. `ask_team` can wait on `waitMs` until someone answers in the room. `POST /api/ingest/turns` is the hook path for tools that cannot use the proxy.
 
 ## File map
 
@@ -60,7 +67,10 @@ lib/domain/        types, seed, reduce, the wire protocol
 server/room.ts     in-memory project, presence, commands, Cursor sync
 server/realtime.ts WebSocket on /api/realtime and /realtime
 server/index.ts    Next.js plus the room, one port
+server/bridges/    in-app providers, including xAI in grok.ts
 server/cursor/     Cloud Agents API client
+server/mongo-store.ts  MongoDB store used when MONGODB_URI is set
+server/api.ts      transcripts, credentials, tokens, proxy, ingest, MCP
 app/api/realtime  Vercel Fluid WebSocket for the deployed site
 app/project/       the project view
 components/project the board, live agents, questions, presence

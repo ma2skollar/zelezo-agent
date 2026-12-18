@@ -9,7 +9,7 @@ function send(socket: WebSocket, message: ServerMessage): void {
 
 function onMessage(room: Room, socket: WebSocket, socketId: string, data: WebSocket.RawData): void {
   const raw = data.toString();
-  if (raw.length > 8_000) {
+  if (raw.length > 20_000) {
     send(socket, { type: "error", message: "That message is too long." });
     return;
   }

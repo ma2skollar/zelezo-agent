@@ -32,6 +32,12 @@ export function describeEvent(event: RoomEvent, state: RoomState | Snapshot): st
       return `${actor} asked ${personName(state.people, event.personId)}.`;
     case "answer":
       return `${actor} answered: ${event.body}`;
+    case "session_started":
+      return `${actor} started a session on ${title || "a task"}.`;
+    case "session_ended":
+      return `${actor} finished a session on ${title || "a task"}.`;
+    case "credential_set":
+      return `${actor} saved a model key. ${event.body}`;
     default: {
       const unreachable: never = event.type;
       return unreachable;

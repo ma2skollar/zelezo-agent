@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { createRoom, type Room } from "./room.ts";
+import { bootRoom } from "./boot.ts";
+import type { Room } from "./room.ts";
 import { attachBoardShare, redisRestShare, shareConfig, type BoardLink } from "./share.ts";
 
 type Slot = {
@@ -55,13 +56,15 @@ async function keepShared(room: Room, link: BoardLink, client: ReturnType<typeof
   });
 }
 
-function slot(): Slot {
+let opening: Promise<Slot> | null = null;
+
+async function openSlot(): Promise<Slot> {
   const root = globalThis as GlobalWithRoom;
   const existing = root[KEY];
   if (existing) return existing;
 
   const config = shareConfig();
-  const room = createRoom({ autostart: !config });
+  const room = await bootRoom(process.env, { autostart: !config });
   const created: Slot = { room, link: null };
   root[KEY] = created;
 
@@ -73,6 +76,17 @@ function slot(): Slot {
   }
 
   return created;
+}
+
+function slot(): Slot {
+  const existing = (globalThis as GlobalWithRoom)[KEY];
+  if (!existing) throw new Error("Room is not ready.");
+  return existing;
+}
+
+export async function readyRoom(): Promise<Room> {
+  opening ??= openSlot();
+  return (await opening).room;
 }
 
 export function getRoom(): Room {

@@ -7,13 +7,20 @@
     "build": "next build",
     "start": "NODE_ENV=production node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON server/index.ts",
     "lint": "eslint",
-    "test": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test lib/domain/reduce.test.ts server/room.test.ts server/realtime.test.ts server/bridges/parse.test.ts server/share.test.ts server/cursor/client.test.ts"
+    "test": "node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test lib/domain/reduce.test.ts server/room.test.ts server/realtime.test.ts server/bridges/parse.test.ts server/share.test.ts server/cursor/client.test.ts server/secrets.test.ts server/store.test.ts server/llm-proxy.test.ts server/mcp.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^3.0.148",
+    "@ai-sdk/google": "^3.0.155",
+    "@ai-sdk/openai": "^3.0.150",
+    "@ai-sdk/openai-compatible": "^2.0.96",
+    "@ai-sdk/xai": "^5.0.67",
+    "ai": "^7.1.14",
     "@vercel/functions": "^3.13.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.94.0",
+    "mongodb": "^6.22.0",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

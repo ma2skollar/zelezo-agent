@@ -11,14 +11,18 @@ export function QuestionList({
   canAct,
   canAnswer,
   onAnswer,
+  taskId,
 }: {
   room: Snapshot;
   seat: string | null;
   canAct: boolean;
   canAnswer: (questionPersonId: string) => boolean;
   onAnswer: (questionId: string, text: string) => void;
+  taskId?: string;
 }) {
-  const questions = [...room.questions].sort((a, b) => Number(a.answer !== null) - Number(b.answer !== null));
+  const questions = [...room.questions]
+    .filter((question) => !taskId || question.taskId === taskId)
+    .sort((a, b) => Number(a.answer !== null) - Number(b.answer !== null));
   if (questions.length === 0) return null;
 
   return (

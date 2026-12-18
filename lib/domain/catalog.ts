@@ -5,12 +5,23 @@ export const projectShell: Project = {
   name: "Email module",
   client: "Hausverwaltung Lindenhof",
   request: "",
+  createdAt: "2026-12-18T07:00:00.000Z",
 };
 
+function seat(id: string, name: string, role: Person["role"]): Person {
+  return {
+    id,
+    name,
+    role,
+    email: null,
+    memberships: [{ projectId: projectShell.id, role }],
+  };
+}
+
 export const people: Person[] = [
-  { id: "lena", name: "Lena", role: "pm" },
-  { id: "tom", name: "Tom", role: "developer" },
-  { id: "sara", name: "Sara", role: "developer" },
+  seat("lena", "Lena", "pm"),
+  seat("tom", "Tom", "developer"),
+  seat("sara", "Sara", "developer"),
 ];
 
 /** Demo catalog agents removed — live agents come only from Cursor (`bc-…`). */

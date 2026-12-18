@@ -139,7 +139,7 @@ export function attachBoardShare(room: Room, client: ShareClient): BoardLink {
     applying = true;
     try {
       revision = remote.revision;
-      room.replaceBoard(remote.state, remote.activity, remote.seen);
+      room.replaceBoard(remote.state, remote.activity, remote.seen, remote.cursorOwners ?? {});
     } finally {
       applying = false;
     }
@@ -156,7 +156,7 @@ export function attachBoardShare(room: Room, client: ShareClient): BoardLink {
     applying = true;
     try {
       revision = stored.revision;
-      room.replaceBoard(stored.state, stored.activity, stored.seen);
+      room.replaceBoard(stored.state, stored.activity, stored.seen, stored.cursorOwners ?? {});
     } finally {
       applying = false;
     }

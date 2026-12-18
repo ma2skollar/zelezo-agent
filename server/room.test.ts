@@ -92,7 +92,7 @@ test("the PM can add a task and assign a Grok Build agent", () => {
 
 test("a developer cannot create tasks or assign someone else's agent", () => {
   const clock = createManualSchedule();
-  const room = createRoom({ autostart: false, schedule: clock.schedule, env: {} });
+  const room = createRoom({ autostart: false, schedule: clock.schedule, env: {}, cursorClient: null });
   room.handle("tom-laptop", { type: "join", personId: "tom" });
   const created = room.handle("tom-laptop", { type: "create_task", title: "Secret task" });
   assert.equal(created.ok, false);
@@ -112,4 +112,51 @@ test("a developer cannot create tasks or assign someone else's agent", () => {
     agentId: "grok-tom",
   });
   assert.equal(own.ok, true);
+});
+
+test("Sara can claim a live Cursor agent for herself", async () => {
+  const clock = createManualSchedule();
+  const client = {
+    async listAgents() {
+      return [
+        {
+          id: "bc-sara-1",
+          name: "Reply drafts",
+          status: "ACTIVE",
+          url: "https://cursor.com/agents/bc-sara-1",
+          createdAt: "2026-12-18T12:00:00.000Z",
+          updatedAt: "2026-12-18T12:05:00.000Z",
+          latestRunId: "run-1",
+        },
+      ];
+    },
+    async getRun() {
+      return {
+        id: "run-1",
+        agentId: "bc-sara-1",
+        status: "RUNNING",
+        createdAt: "2026-12-18T12:04:00.000Z",
+        updatedAt: "2026-12-18T12:05:00.000Z",
+      };
+    },
+  };
+  const room = createRoom({
+    autostart: false,
+    schedule: clock.schedule,
+    env: {},
+    cursorClient: client,
+    cursorPollMs: 60_000,
+  });
+  await room.syncCursor();
+  assert.equal(room.snapshot().cursorSync.configured, true);
+  assert.equal(room.snapshot().liveAgents[0]?.id, "bc-sara-1");
+
+  room.handle("sara-laptop", { type: "join", personId: "sara" });
+  const claimed = room.handle("sara-laptop", {
+    type: "claim_agent",
+    cursorAgentId: "bc-sara-1",
+    ownerId: "sara",
+  });
+  assert.equal(claimed.ok, true);
+  assert.equal(room.snapshot().liveAgents[0]?.ownerId, "sara");
 });

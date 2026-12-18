@@ -40,8 +40,10 @@ export function AgentPanel({ room, activity }: { room: RoomState; activity: Reco
 
   return (
     <section aria-label="Agents" className="min-w-0">
-      <h2 className="font-display text-3xl">Agents</h2>
-      <p className="mt-1 text-sm text-muted">Each agent is a Grok Build cloud run owned by one developer.</p>
+      <h2 className="font-display text-3xl">Demo agents</h2>
+      <p className="mt-1 text-sm text-muted">
+        Lindenhof story agents (seeded). For your real Cursor runs, use <span className="font-medium">Live from Cursor</span>.
+      </p>
       <div className="mt-3 flex flex-col gap-3">
         {room.agents.map((agent) => {
           const task = currentTask(room.tasks, agent.id);

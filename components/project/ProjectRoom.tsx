@@ -6,6 +6,7 @@ import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
 import { canAnswerQuestion, canCreateTasks } from "@/lib/domain/lookup";
 import { ActivityFeed } from "./ActivityFeed";
 import { AgentPanel } from "./AgentPanel";
+import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { QuestionList } from "./QuestionList";
 import { TaskBoard } from "./TaskBoard";
@@ -16,6 +17,7 @@ const SEAT_KEY = "zelezo-seat";
 const tabs = [
   { id: "tasks", label: "Tasks" },
   { id: "agents", label: "Agents" },
+  { id: "live", label: "Live Cursor" },
   { id: "activity", label: "Activity" },
 ] as const;
 
@@ -150,6 +152,13 @@ export function ProjectRoom() {
                   onCreate={(title) => send({ type: "create_task", title })}
                   onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
                 />
+                <LiveCursorAgents
+                  room={snapshot}
+                  seat={seat}
+                  seated={seated}
+                  canAct={canAct}
+                  onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                />
                 <ActivityFeed room={snapshot} />
               </div>
               <AgentPanel room={snapshot} activity={snapshot.activity} />
@@ -166,6 +175,15 @@ export function ProjectRoom() {
                 />
               ) : null}
               {tab === "agents" ? <AgentPanel room={snapshot} activity={snapshot.activity} /> : null}
+              {tab === "live" ? (
+                <LiveCursorAgents
+                  room={snapshot}
+                  seat={seat}
+                  seated={seated}
+                  canAct={canAct}
+                  onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                />
+              ) : null}
               {tab === "activity" ? <ActivityFeed room={snapshot} /> : null}
             </div>
           </>

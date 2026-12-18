@@ -84,7 +84,29 @@ export type Presence = {
   online: boolean;
 };
 
+/** Live Cloud Agent from Cursor's API (bc-…), not the demo Lindenhof bridges. */
+export type LiveCursorAgent = {
+  id: string;
+  name: string;
+  status: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  latestRunId: string | null;
+  runStatus: string | null;
+  runUpdatedAt: string | null;
+  /** Developer who owns this Grok Build agent in Zelezo. */
+  ownerId: string | null;
+};
+
 export type Snapshot = RoomState & {
   activity: Record<string, string>;
   presence: Presence[];
+  /** Live pull from Cursor Cloud Agents API when CLOUD_AGENTS_API_KEY is set. */
+  liveAgents: LiveCursorAgent[];
+  cursorSync: {
+    configured: boolean;
+    lastError: string | null;
+    lastSyncedAt: string | null;
+  };
 };

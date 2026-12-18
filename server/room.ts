@@ -3,16 +3,18 @@ import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/look
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { activityFrom, reduce } from "../lib/domain/reduce.ts";
 import { initialRoom } from "../lib/domain/seed.ts";
-import type { RoomEvent, RoomState, Snapshot, TaskStatus } from "../lib/domain/types.ts";
+import type { LiveCursorAgent, RoomEvent, RoomState, Snapshot, TaskStatus } from "../lib/domain/types.ts";
 import { createBridges } from "./bridges/index.ts";
 import { liveSchedule } from "./bridges/schedule.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
+import { createCursorClient, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
 
 export type BoardRecord = {
   revision: number;
   state: RoomState;
   activity: Record<string, string>;
   seen: Record<string, number>;
+  cursorOwners: Record<string, string>;
 };
 
 type Result = { ok: true } | { ok: false; message: string };
@@ -20,9 +22,11 @@ type Result = { ok: true } | { ok: false; message: string };
 type RoomOptions = {
   autostart?: boolean;
   schedule?: Schedule;
-  env?: { XAI_API_KEY?: string };
+  env?: { XAI_API_KEY?: string; CLOUD_AGENTS_API_KEY?: string };
   bridges?: Record<string, AgentBridge>;
   now?: () => string;
+  cursorClient?: CursorClient | null;
+  cursorPollMs?: number;
 };
 
 export function createRoom(options: RoomOptions = {}) {
@@ -31,10 +35,22 @@ export function createRoom(options: RoomOptions = {}) {
     options.bridges ??
     createBridges({ XAI_API_KEY: options.env?.XAI_API_KEY ?? process.env.XAI_API_KEY }, schedule);
   const now = options.now ?? (() => new Date().toISOString());
+  const apiKey = options.env?.CLOUD_AGENTS_API_KEY ?? process.env.CLOUD_AGENTS_API_KEY;
+  const cursorClient =
+    options.cursorClient === undefined
+      ? apiKey
+        ? createCursorClient(apiKey)
+        : null
+      : options.cursorClient;
   let state = initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
   const remoteSeen: Record<string, number> = {};
+  const cursorOwners: Record<string, string> = {};
+  let liveAgents: LiveCursorAgent[] = [];
+  let cursorLastError: string | null = null;
+  let cursorLastSyncedAt: string | null = null;
+  let cursorPollTimer: ReturnType<typeof setInterval> | null = null;
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
   let started = false;
@@ -49,6 +65,15 @@ export function createRoom(options: RoomOptions = {}) {
       ...state,
       activity: { ...activity },
       presence: state.people.map((person) => ({ personId: person.id, online: online.has(person.id) })),
+      liveAgents: liveAgents.map((agent) => ({
+        ...agent,
+        ownerId: cursorOwners[agent.id] ?? agent.ownerId,
+      })),
+      cursorSync: {
+        configured: Boolean(cursorClient),
+        lastError: cursorLastError,
+        lastSyncedAt: cursorLastSyncedAt,
+      },
     };
   }
 
@@ -235,6 +260,38 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function claimAgent(actorId: string, cursorAgentId: string, ownerId: string | null): Result {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!actor) return { ok: false, message: "Unknown seat." };
+    const live = liveAgents.find((agent) => agent.id === cursorAgentId);
+    if (!live && cursorClient) {
+      return { ok: false, message: "That Cursor agent is not in the live list yet. Wait for the next sync." };
+    }
+    if (ownerId === null) {
+      if (actor.role === "developer" && cursorOwners[cursorAgentId] !== actor.id) {
+        return { ok: false, message: "Developers can only unclaim their own agents." };
+      }
+      if (actor.role !== "admin" && actor.role !== "pm" && cursorOwners[cursorAgentId] !== actor.id) {
+        return { ok: false, message: "Only the project manager can unclaim that agent." };
+      }
+      delete cursorOwners[cursorAgentId];
+      emit();
+      return { ok: true };
+    }
+    if (!state.people.some((person) => person.id === ownerId)) {
+      return { ok: false, message: "That person is not on this project." };
+    }
+    if (actor.role === "developer" && ownerId !== actor.id) {
+      return { ok: false, message: "Developers can only claim agents for themselves." };
+    }
+    if (actor.role !== "admin" && actor.role !== "pm" && actor.role !== "developer") {
+      return { ok: false, message: "You cannot claim agents." };
+    }
+    cursorOwners[cursorAgentId] = ownerId;
+    emit();
+    return { ok: true };
+  }
+
   function handle(socketId: string, message: ClientMessage): Result {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
@@ -246,6 +303,8 @@ export function createRoom(options: RoomOptions = {}) {
         return assign(actor, message.taskId, message.assigneeId, message.agentId);
       case "answer":
         return answer(actor, message.questionId, message.text);
+      case "claim_agent":
+        return claimAgent(actor, message.cursorAgentId, message.ownerId);
       default: {
         const unreachable: never = message;
         return unreachable;
@@ -253,10 +312,36 @@ export function createRoom(options: RoomOptions = {}) {
     }
   }
 
+  async function syncCursor(): Promise<void> {
+    if (!cursorClient) return;
+    try {
+      liveAgents = await pullLiveAgents(cursorClient, cursorOwners);
+      cursorLastError = null;
+      cursorLastSyncedAt = now();
+      emit();
+    } catch (error) {
+      cursorLastError = error instanceof Error ? error.message : "Cursor sync failed.";
+      emit();
+    }
+  }
+
+  function startCursorPoll(): void {
+    if (!cursorClient || cursorPollTimer) return;
+    const ms = options.cursorPollMs ?? 8_000;
+    void syncCursor();
+    cursorPollTimer = setInterval(() => {
+      void syncCursor();
+    }, ms);
+    if (typeof cursorPollTimer === "object" && "unref" in cursorPollTimer) {
+      cursorPollTimer.unref();
+    }
+  }
+
   function start(): void {
     if (started) return;
     started = true;
     for (const bridge of Object.values(bridges)) bridge.start(ctx);
+    startCursorPoll();
   }
 
   function boardRecord(revision: number): BoardRecord {
@@ -270,15 +355,25 @@ export function createRoom(options: RoomOptions = {}) {
       state: structuredClone(state),
       activity: { ...activity },
       seen: { ...remoteSeen },
+      cursorOwners: { ...cursorOwners },
     };
   }
 
-  function replaceBoard(nextState: RoomState, nextActivity: Record<string, string>, seen: Record<string, number>): void {
+  function replaceBoard(
+    nextState: RoomState,
+    nextActivity: Record<string, string>,
+    seen: Record<string, number>,
+    nextOwners?: Record<string, string>,
+  ): void {
     state = structuredClone(nextState);
     for (const key of Object.keys(activity)) delete activity[key];
     Object.assign(activity, nextActivity);
     for (const key of Object.keys(remoteSeen)) delete remoteSeen[key];
     Object.assign(remoteSeen, seen);
+    if (nextOwners) {
+      for (const key of Object.keys(cursorOwners)) delete cursorOwners[key];
+      Object.assign(cursorOwners, nextOwners);
+    }
     emit();
   }
 
@@ -300,6 +395,7 @@ export function createRoom(options: RoomOptions = {}) {
     handle,
     leave,
     start,
+    syncCursor,
     boardRecord,
     replaceBoard,
     touch,

@@ -21,6 +21,11 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     questionId: z.string().trim().min(1).max(80),
     text: z.string().trim().min(1).max(500),
   }),
+  z.object({
+    type: z.literal("claim_agent"),
+    cursorAgentId: z.string().trim().min(1).max(80),
+    ownerId: z.string().trim().min(1).max(40).nullable(),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

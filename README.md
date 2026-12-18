@@ -76,6 +76,12 @@ components/project the board, agents, questions, presence
 - A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
 - The React room does not learn about a specific agent. It renders the snapshot.
 
-## Grok
+## Live Grok Build agents (Cursor Cloud Agents API)
 
-`XAI_API_KEY` in `.env.local` connects Grok Build agents to `grok-4.7` through `@ai-sdk/xai`. The key is read on the server. Without a key, mocks keep the Lindenhof demo alive. Create a key in the [xAI console](https://console.x.ai).
+Set `CLOUD_AGENTS_API_KEY` in `.env.local` to a Cursor user API key ([Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations)). The room polls `GET https://api.cursor.com/v1/agents` every few seconds and shows live `bc-…` agents under **Live from Cursor**.
+
+As Sara (or any developer): sit as yourself → claim an unclaimed agent → it appears under **My agents** with live status and a deep link into Grok Build. The PM can assign agents to any developer.
+
+## Grok model (optional)
+
+`XAI_API_KEY` in `.env.local` lets demo bridges call `grok-4.7` through `@ai-sdk/xai` for generated progress text. That is separate from the Cloud Agents live pull. Create a key in the [xAI console](https://console.x.ai).

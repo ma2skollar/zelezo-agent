@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Turn } from "../lib/domain/types.ts";
 import { bootRoom } from "./boot.ts";
 import { createMemoryStore } from "./store.ts";
 
@@ -52,4 +53,39 @@ test("a second boot replays tasks, turns, and credentials from the store", async
   assert.equal(revoked.ok, true);
   const tasks = await store.loadTasks();
   assert.equal(tasks.some((item) => item.id === task.id), true);
+});
+
+test("a short log page does not drop older LLM turns", async () => {
+  const store = createMemoryStore();
+  const total = 15;
+  for (let index = 0; index < total; index += 1) {
+    const turn: Omit<Turn, "id" | "seq"> = {
+      sessionId: "session-1",
+      projectId: "lindenhof",
+      taskId: "sort-mail",
+      personId: "tom",
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `turn ${index}`,
+      toolName: null,
+      toolCallId: null,
+      toolArgs: null,
+      toolResult: null,
+      model: "grok-4.7",
+      inputTokens: null,
+      outputTokens: null,
+      createdAt: new Date(Date.UTC(2026, 11, 18, 10, 0, index)).toISOString(),
+    };
+    await store.appendTurn(turn);
+  }
+
+  const page = await store.listTurns({ taskId: "sort-mail", limit: 10 });
+  assert.equal(page.turns.length, 10);
+  assert.equal(page.turns[0]?.content, "turn 5");
+  assert.equal(page.turns.at(-1)?.content, "turn 14");
+  assert.ok(page.nextCursor);
+
+  const stored = await store.listTurns({ taskId: "sort-mail", limit: 500 });
+  assert.equal(stored.turns.length, total);
+  assert.equal(stored.turns[0]?.content, "turn 0");
+  assert.equal(stored.nextCursor, null);
 });

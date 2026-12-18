@@ -23,7 +23,7 @@ export const metadata: Metadata = {
     template: "%s · zelezo",
   },
   description:
-    "A shared workspace where a team and its agents plan, build, and review a client project together.",
+    "A shared project room where a team and its coding agents work on one client project, live.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

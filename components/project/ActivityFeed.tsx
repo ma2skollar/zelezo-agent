@@ -1,0 +1,24 @@
+"use client";
+
+import { describeEvent } from "@/lib/domain/describe";
+import { formatWhen } from "@/lib/domain/format";
+import type { RoomState } from "@/lib/domain/types";
+
+export function ActivityFeed({ room }: { room: RoomState }) {
+  const events = [...room.events].reverse().slice(0, 12);
+  return (
+    <section aria-label="Activity" className="min-w-0">
+      <h2 className="font-display text-3xl">Activity</h2>
+      <ol className="mt-3 flex flex-col gap-2">
+        {events.map((event) => (
+          <li key={event.id} className="min-w-0 rounded-2xl border border-line bg-card px-4 py-3">
+            <p className="break-words text-sm leading-6">{describeEvent(event, room)}</p>
+            <p className="mt-1 font-mono text-xs text-muted">
+              <time dateTime={event.at}>{formatWhen(event.at)} Berlin</time>
+            </p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}

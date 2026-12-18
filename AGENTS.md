@@ -18,13 +18,12 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 # zelezo conventions
 
-This is a Next.js App Router workspace for a team and its agents. Read `node_modules/next/dist/docs/` before changing framework code.
+This is the shared project room for a team and its coding agents. Read `node_modules/next/dist/docs/` before changing framework code.
 
-- Prefer Server Components. Add `"use client"` only when a component needs state, effects, or browser events.
-- Keep routes in the App Router. The shared room lives at `app/(workspace)/workspace/[projectId]/page.tsx`.
-- Keep agent prompts, tools, and streaming in `lib/agents.ts` and `app/api/agents/*/route.ts`. Do not call models from client components.
-- Client chat uses `useChat` from `@ai-sdk/react` with `DefaultChatTransport`.
-- Agents call Grok through `@ai-sdk/xai` and `XAI_API_KEY`. The model id lives in `lib/agents.ts` (`grok-4.7`). Do not route model calls through the Vercel AI Gateway.
+- Prefer Server Components. Add `"use client"` only for the room, which owns the socket, the seat, and the forms.
+- The room state lives in the Node process (`server/room.ts`), not in React state and not in a route handler. Clients send `join`, `create_task`, `assign`, and `answer`.
+- New agent behavior implements `AgentBridge` in `server/bridges/` and registers in `server/bridges/index.ts`. Do not import a bridge from a component.
+- Grok Build calls `@ai-sdk/xai` with `XAI_API_KEY` only inside `server/bridges/grok.ts`. Do not route model calls through the Vercel AI Gateway. Claude Code and OpenCode stay on `MockBridge` until a local process bridge exists.
+- Event types live in `lib/domain/types.ts`. Fold them in `lib/domain/reduce.ts`. Describe them in `lib/domain/describe.ts`.
 - Style with Tailwind CSS. Share small controls through `components/ui`.
 - Do not commit secrets. `.env.local` stays untracked. Document new variables in `.env.example`.
-

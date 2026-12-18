@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/lookup.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { activityFrom, reduce } from "../lib/domain/reduce.ts";
 import { initialRoom } from "../lib/domain/seed.ts";
@@ -149,6 +150,10 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   function createTask(actorId: string, title: string): Result {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canCreateTasks(actor?.role)) {
+      return { ok: false, message: "Only the project manager can add tasks." };
+    }
     const clean = title.trim();
     if (!clean) return { ok: false, message: "Give the task a title." };
     const taskId = `task-${randomUUID()}`;
@@ -173,6 +178,13 @@ export function createRoom(options: RoomOptions = {}) {
       return { ok: false, message: "That person is not on this project." };
     }
     if (agentId && !bridges[agentId]) return { ok: false, message: "That agent is not on this project." };
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canAssign(actor, assigneeId, agentId, state.agents)) {
+      return {
+        ok: false,
+        message: "Developers can only assign themselves and their own Grok Build agent.",
+      };
+    }
     batch(() => {
       push({
         id: randomUUID(),
@@ -199,6 +211,10 @@ export function createRoom(options: RoomOptions = {}) {
     const question = state.questions.find((item) => item.id === questionId);
     if (!question) return { ok: false, message: "That question is not in the room." };
     if (question.answer) return { ok: false, message: "That question already has an answer." };
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canAnswerQuestion(actor, question.personId)) {
+      return { ok: false, message: "Only the project manager or the person asked can answer." };
+    }
     const clean = text.trim();
     if (!clean) return { ok: false, message: "Write an answer first." };
     batch(() => {

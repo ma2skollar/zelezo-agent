@@ -1,14 +1,16 @@
 import type { Question, Task } from "../../lib/domain/types.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./types.ts";
 
-const claudeLines = [
+export type MockBehavior = "oneshot" | "progress_loop";
+
+const progressLines = [
   "Reading the shared mailbox. 14 unread threads from tenants.",
   "Splitting threads into rent, repairs, and documents.",
   "Holding repair threads until the reply rule is settled.",
   "Filing rent questions under the house account.",
 ];
 
-function openCodeLines(text: string): string[] {
+function resumeLines(text: string): string[] {
   if (text === "Write a reply draft") {
     return [
       "Repair requests get a reply draft.",
@@ -30,24 +32,27 @@ function openCodeLines(text: string): string[] {
   ];
 }
 
+/** Simulated Grok Build cloud agent when no live model key is wired. */
 export class MockBridge implements AgentBridge {
   readonly kind = "mock" as const;
   readonly id: string;
   private readonly schedule: Schedule;
+  private readonly behavior: MockBehavior;
   private looping = false;
 
-  constructor(id: string, schedule: Schedule) {
+  constructor(id: string, schedule: Schedule, behavior: MockBehavior = "oneshot") {
     this.id = id;
     this.schedule = schedule;
+    this.behavior = behavior;
   }
 
   start(ctx: BridgeContext): void {
-    if (this.id === "claude") this.ensureLoop(ctx);
+    if (this.behavior === "progress_loop") this.ensureLoop(ctx);
   }
 
   onAssigned(ctx: BridgeContext, task: Task): void {
     if (task.status === "needs_input") return;
-    if (this.id === "claude") {
+    if (this.behavior === "progress_loop") {
       this.ensureLoop(ctx);
       return;
     }
@@ -61,8 +66,7 @@ export class MockBridge implements AgentBridge {
   onAnswer(ctx: BridgeContext, question: Question, text: string): void {
     if (question.agentId !== this.id) return;
     ctx.setStatus(question.taskId, "in_progress", this.id, "Continuing from the answer.");
-    const lines = this.id === "opencode" ? openCodeLines(text) : [`Working from the answer: ${text}`, "Continuing the task."];
-    this.play(ctx, question.taskId, lines);
+    this.play(ctx, question.taskId, resumeLines(text));
   }
 
   private play(ctx: BridgeContext, taskId: string, lines: string[]): void {
@@ -80,7 +84,7 @@ export class MockBridge implements AgentBridge {
     const tick = () => {
       const task = ctx.state().tasks.find((item) => item.agentId === this.id && item.status === "in_progress");
       if (task) {
-        const line = claudeLines[index % claudeLines.length] ?? claudeLines[0];
+        const line = progressLines[index % progressLines.length] ?? progressLines[0];
         index += 1;
         if (index % 2 === 0) ctx.recordUpdate(this.id, task.id, line);
         else ctx.setActivity(this.id, line);

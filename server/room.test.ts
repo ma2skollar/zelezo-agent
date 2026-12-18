@@ -4,14 +4,14 @@ import { createBridges } from "./bridges/index.ts";
 import { createManualSchedule } from "./bridges/schedule.ts";
 import { createRoom } from "./room.ts";
 
-test("a missing key keeps Grok on the mock bridge", () => {
+test("every catalog agent is registered as a Grok Build bridge", () => {
   const bridges = createBridges({});
-  assert.equal(bridges.grok?.kind, "mock");
-  assert.equal(bridges.claude?.kind, "mock");
-  assert.equal(bridges.opencode?.kind, "mock");
+  assert.equal(bridges["grok-lena"]?.kind, "mock");
+  assert.equal(bridges["grok-tom"]?.kind, "mock");
+  assert.equal(bridges["grok-sara"]?.kind, "mock");
 });
 
-test("seats are presence, and an answer lets OpenCode continue", () => {
+test("seats are presence, and Sara's answer lets her Grok Build agent continue", () => {
   const clock = createManualSchedule();
   const room = createRoom({ autostart: false, schedule: clock.schedule, env: {} });
   assert.equal(room.snapshot().presence.every((person) => !person.online), true);
@@ -38,7 +38,15 @@ test("seats are presence, and an answer lets OpenCode continue", () => {
   assert.equal(blocked.ok, false);
 
   room.handle("tom-laptop", { type: "join", personId: "tom" });
-  const answered = room.handle("tom-laptop", {
+  const denied = room.handle("tom-laptop", {
+    type: "answer",
+    questionId: "q-repair",
+    text: "Write a reply draft",
+  });
+  assert.equal(denied.ok, false);
+
+  room.handle("sara-laptop", { type: "join", personId: "sara" });
+  const answered = room.handle("sara-laptop", {
     type: "answer",
     questionId: "q-repair",
     text: "Write a reply draft",
@@ -47,12 +55,12 @@ test("seats are presence, and an answer lets OpenCode continue", () => {
   const mid = room.snapshot();
   assert.equal(mid.questions.find((question) => question.id === "q-repair")?.answer, "Write a reply draft");
   assert.equal(mid.tasks.find((task) => task.id === "reply-drafts")?.status, "in_progress");
-  assert.match(mid.activity.opencode ?? "", /reply draft/i);
+  assert.match(mid.activity["grok-sara"] ?? "", /reply draft/i);
 
   clock.flush();
-  assert.match(room.snapshot().activity.opencode ?? "", /draft/i);
+  assert.match(room.snapshot().activity["grok-sara"] ?? "", /draft/i);
 
-  const twice = room.handle("tom-laptop", {
+  const twice = room.handle("sara-laptop", {
     type: "answer",
     questionId: "q-repair",
     text: "Only forward to the caretaker",
@@ -60,7 +68,7 @@ test("seats are presence, and an answer lets OpenCode continue", () => {
   assert.equal(twice.ok, false);
 });
 
-test("anyone seated can add a task and assign it", () => {
+test("the PM can add a task and assign a Grok Build agent", () => {
   const clock = createManualSchedule();
   const room = createRoom({ autostart: false, schedule: clock.schedule, env: {} });
   room.handle("lena-laptop", { type: "join", personId: "lena" });
@@ -73,11 +81,35 @@ test("anyone seated can add a task and assign it", () => {
     type: "assign",
     taskId: task.id,
     assigneeId: "tom",
-    agentId: "claude",
+    agentId: "grok-tom",
   });
   assert.equal(assigned.ok, true);
   const next = room.snapshot().tasks.find((item) => item.id === task.id);
   assert.equal(next?.assigneeId, "tom");
-  assert.equal(next?.agentId, "claude");
+  assert.equal(next?.agentId, "grok-tom");
   assert.equal(next?.status, "in_progress");
+});
+
+test("a developer cannot create tasks or assign someone else's agent", () => {
+  const clock = createManualSchedule();
+  const room = createRoom({ autostart: false, schedule: clock.schedule, env: {} });
+  room.handle("tom-laptop", { type: "join", personId: "tom" });
+  const created = room.handle("tom-laptop", { type: "create_task", title: "Secret task" });
+  assert.equal(created.ok, false);
+
+  const assigned = room.handle("tom-laptop", {
+    type: "assign",
+    taskId: "test-mail",
+    assigneeId: "sara",
+    agentId: "grok-sara",
+  });
+  assert.equal(assigned.ok, false);
+
+  const own = room.handle("tom-laptop", {
+    type: "assign",
+    taskId: "test-mail",
+    assigneeId: "tom",
+    agentId: "grok-tom",
+  });
+  assert.equal(own.ok, true);
 });

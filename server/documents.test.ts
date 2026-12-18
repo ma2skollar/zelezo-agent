@@ -8,6 +8,9 @@ import {
   mergeTask,
   pushLog,
   saveTaskList,
+  sessionsFrom,
+  toTask,
+  type TaskDocument,
 } from "./documents.ts";
 import type { PendingQuestion, StoredCredential, StoredToken } from "./store.ts";
 
@@ -23,6 +26,16 @@ const task: Task = {
   createdAt: "2026-12-18T08:05:00.000Z",
   updatedAt: "2026-12-18T08:06:00.000Z",
 };
+
+test("a legacy task row without participants loads no sessions", () => {
+  const legacy = { _id: "sort-mail", title: "Sort the mail", assigneeId: "tom", assigneeIds: ["tom"] } as unknown as TaskDocument;
+  assert.deepEqual(sessionsFrom(legacy), []);
+  const task = toTask(legacy);
+  assert.equal(task.id, "sort-mail");
+  assert.deepEqual(task.assigneeIds, ["tom"]);
+  const merged = mergeTask(legacy, { ...task, status: "up_next", agentId: null, projectId: "project", createdBy: null, createdAt: "", updatedAt: "" });
+  assert.deepEqual(merged.participants.map((participant) => participant.userId), ["tom"]);
+});
 
 test("a task document assigns user UUIDs and keeps an empty log for each of them", () => {
   const db = createDocumentDatabase();

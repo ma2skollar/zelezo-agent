@@ -7,7 +7,7 @@ test("a second boot replays tasks, turns, and credentials from the store", async
   const store = createMemoryStore();
   const secret = "test-secret-key-32bytes-minimum";
   const first = await bootRoom({ ZELEZO_SECRET_KEY: secret }, { store, secret, autostart: false });
-  first.handle("lena-laptop", { type: "join", personId: "lena" });
+  await first.handle("lena-laptop", { type: "join", personId: "lena" });
   const saved = first.saveCredential("lena", {
     provider: "openai",
     apiKey: "sk-test",
@@ -15,7 +15,7 @@ test("a second boot replays tasks, turns, and credentials from the store", async
     label: "Desk",
   });
   assert.equal(saved.ok, true);
-  const created = first.handle("lena-laptop", { type: "create_task", title: "Check the bounce address" });
+  const created = await first.handle("lena-laptop", { type: "create_task", title: "Check the bounce address" });
   assert.equal(created.ok, true);
   const task = first.snapshot().tasks.find((item) => item.title === "Check the bounce address");
   assert.ok(task);

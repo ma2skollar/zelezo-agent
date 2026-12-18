@@ -29,8 +29,8 @@ test("a task written on one room appears on the other", async () => {
   try {
     await left.ready();
     await right.ready();
-    assert.equal(lena.handle("socket-lena", { type: "join", personId: "lena" }).ok, true);
-    assert.equal(lena.handle("socket-lena", { type: "create_task", title: "Check the bounce address" }).ok, true);
+    assert.equal((await lena.handle("socket-lena", { type: "join", personId: "lena" })).ok, true);
+    assert.equal((await lena.handle("socket-lena", { type: "create_task", title: "Check the bounce address" })).ok, true);
     await left.flushed();
     await right.pull();
     assert.equal(tom.state.tasks.some((task) => task.title === "Check the bounce address"), true);

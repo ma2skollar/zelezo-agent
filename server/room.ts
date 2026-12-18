@@ -1110,7 +1110,7 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
-  function handle(socketId: string, message: ClientMessage): Result | Promise<Result> {
+  async function handle(socketId: string, message: ClientMessage): Promise<Result> {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
     if (typeof actor !== "string") return actor;

@@ -9,12 +9,12 @@ test("the only built-in bridge is the in-app SDK, not a demo agent", () => {
   assert.equal(bridges.sdk?.kind, "sdk");
 });
 
-test("seats are presence across sockets", () => {
+test("seats are presence across sockets", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
   assert.equal(room.snapshot().presence.every((person) => !person.online), true);
 
-  room.handle("sara-laptop", { type: "join", personId: "sara" });
-  room.handle("sara-phone", { type: "join", personId: "sara" });
+  await room.handle("sara-laptop", { type: "join", personId: "sara" });
+  await room.handle("sara-phone", { type: "join", personId: "sara" });
   assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, true);
   room.leave("sara-laptop");
   assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, true);
@@ -24,8 +24,8 @@ test("seats are presence across sockets", () => {
 
 test("the PM can add a task without a demo agent", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
-  room.handle("lena-laptop", { type: "join", personId: "lena" });
-  const created = room.handle("lena-laptop", { type: "create_task", title: "Check the bounce address" });
+  await room.handle("lena-laptop", { type: "join", personId: "lena" });
+  const created = await room.handle("lena-laptop", { type: "create_task", title: "Check the bounce address" });
   assert.equal(created.ok, true);
   const task = room.snapshot().tasks.find((item) => item.title === "Check the bounce address");
   assert.ok(task);
@@ -44,8 +44,8 @@ test("the PM can add a task without a demo agent", async () => {
 
 test("a developer cannot create tasks or assign someone else", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
-  room.handle("tom-laptop", { type: "join", personId: "tom" });
-  const created = room.handle("tom-laptop", { type: "create_task", title: "Secret task" });
+  await room.handle("tom-laptop", { type: "join", personId: "tom" });
+  const created = await room.handle("tom-laptop", { type: "create_task", title: "Secret task" });
   assert.equal(created.ok, false);
 
   const assigned = await room.handle("tom-laptop", {
@@ -341,10 +341,10 @@ test("Sara and Tom connect their own Cursor keys and the room merges agents", as
   }) as typeof fetch;
 
   try {
-    room.handle("sara-laptop", { type: "join", personId: "sara" });
-    room.handle("tom-laptop", { type: "join", personId: "tom" });
-    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
-    assert.equal(room.handle("tom-laptop", { type: "connect_cursor", apiKey: "tom-key" }).ok, true);
+    await room.handle("sara-laptop", { type: "join", personId: "sara" });
+    await room.handle("tom-laptop", { type: "join", personId: "tom" });
+    assert.equal((await room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" })).ok, true);
+    assert.equal((await room.handle("tom-laptop", { type: "connect_cursor", apiKey: "tom-key" })).ok, true);
     await room.syncCursor();
     const snap = room.snapshot();
     assert.deepEqual(snap.cursorSync.connectedPersonIds.sort(), ["sara", "tom"]);
@@ -365,14 +365,14 @@ test("the room starts with no activity and zero token spend", () => {
   assert.ok(snap.emails.some((email) => email.threadId === "heat"));
 });
 
-test("Lena can turn the two-address heating thread into one task", () => {
+test("Lena can turn the two-address heating thread into one task", async () => {
   const room = createRoom({ autostart: false, env: {}, cursorClient: null });
-  room.handle("lena-laptop", { type: "join", personId: "lena" });
-  const denied = room.handle("tom-laptop", { type: "join", personId: "tom" });
+  await room.handle("lena-laptop", { type: "join", personId: "lena" });
+  const denied = await room.handle("tom-laptop", { type: "join", personId: "tom" });
   assert.equal(denied.ok, true);
-  assert.equal(room.handle("tom-laptop", { type: "create_from_email", emailId: "heat-1" }).ok, false);
+  assert.equal((await room.handle("tom-laptop", { type: "create_from_email", emailId: "heat-1" })).ok, false);
 
-  const created = room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-1" });
+  const created = await room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-1" });
   assert.equal(created.ok, true);
   const snap = room.snapshot();
   const heat = snap.emails.filter((email) => email.threadId === "heat");
@@ -381,5 +381,5 @@ test("Lena can turn the two-address heating thread into one task", () => {
   assert.equal(heat[0]?.taskId, heat[1]?.taskId);
   assert.ok(snap.tasks.some((task) => task.id === heat[0]?.taskId));
   assert.ok(snap.events.some((event) => event.type === "email_linked"));
-  assert.equal(room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-2" }).ok, false);
+  assert.equal((await room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-2" })).ok, false);
 });

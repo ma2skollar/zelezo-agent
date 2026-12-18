@@ -41,7 +41,10 @@ export function attachRealtime(
         ws.close();
         return;
       }
-      bindRoomSocket(room, ws, { personId: auth.personId });
+      bindRoomSocket(room, ws, {
+        personId: auth.personId,
+        beforeOpen: () => room.loadAccountCursorKey(auth.personId).then(() => undefined),
+      });
     });
   });
 

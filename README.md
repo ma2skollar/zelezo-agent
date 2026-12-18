@@ -33,7 +33,7 @@ The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the
 
 A set URI that cannot connect fails startup instead of dropping back to memory. If an older database still has the previous collections (`people`, `turns`, `roomEvents`, and the rest), the first connection with an empty `users` collection folds those rows into the documents above and rewrites the Lindenhof slug ids to these UUIDs. Saved model keys and Cursor keys need `ZELEZO_SECRET_KEY` of at least 32 characters, or they cannot be opened after a restart. Restarting does not restore sample data. The browser keeps only the sign-in cookie. API keys are sealed on the user document.
 
-GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person saves one Cursor API key on **Account**. The room reads that key from the user document and checks it with Cursor before the Agents tab uses it.
+GitHub sign-in uses the GitHub App. On Vercel, set `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the RSA private key; literal `\n` is accepted), `GITHUB_APP_CLIENT_ID`, and `GITHUB_APP_CLIENT_SECRET`. The redirect URI is taken from the request host, so a wildcard redirect on the app covers every deployment. There is no Grok login. Each person saves one Cursor API key on **Account**. Signing in, saving the key, and opening the room each load that key from the user document for the rest of the session, and the Agents tab lists the agents from it.
 
 ## What you can do
 
@@ -98,7 +98,7 @@ Sara and Tom each run agents in **their own** Cursor / Grok Build account. Zelez
 
 **Mechanism**
 
-1. Each developer saves their own Cursor API key on **Account** (the key stays on the server; never sent out in snapshots). **Agents** then loads the agents from that key.
+1. Each developer saves their own Cursor API key on **Account** (the key stays on the server; never sent out in snapshots). Sign-in and that save load the key from the user document into the session. **Agents** lists the agents from it.
 2. The room polls `GET https://api.cursor.com/v1/agents` **once per connected key** and merges the results.
 3. Agents pulled with Sara’s key are owned by Sara (`bc-…` id); Tom’s by Tom. The whole team sees everyone’s live status; each person also has **My agents**.
 4. Optional: `CLOUD_AGENTS_API_KEY` as a shared/team key for agents that still need a manual claim/assign.

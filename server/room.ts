@@ -1051,6 +1051,13 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function statusFor(personId: string): CursorKeyStatus {
+    const saved = keyHealth.get(personId);
+    if (saved) return { personId, state: saved.state, detail: saved.detail };
+    if (personCursorKeys.has(personId)) return { personId, state: "healthy", detail: null };
+    return { personId, state: "missing", detail: null };
+  }
+
   async function cursorKeyStatus(personId: string): Promise<CursorKeyStatus> {
     await reloadCursorKeys();
     const key = personCursorKeys.get(personId);
@@ -1067,6 +1074,18 @@ export function createRoom(options: RoomOptions = {}) {
     if (!detail) startCursorPoll();
     emit();
     return status;
+  }
+
+  async function loadAccountCursorKey(personId: string): Promise<CursorKeyStatus> {
+    await reloadCursorKeys();
+    if (personCursorKeys.has(personId)) startCursorPoll();
+    try {
+      await syncCursor();
+    } catch (error) {
+      console.error("Cursor agents could not be loaded.", error instanceof Error ? error.message : "unknown");
+      if (!keyHealth.has(personId)) return cursorKeyStatus(personId);
+    }
+    return statusFor(personId);
   }
 
   function connectCursor(actorId: string, apiKey: string): Result {
@@ -1500,6 +1519,7 @@ export function createRoom(options: RoomOptions = {}) {
     ensurePerson,
     removePerson,
     start,
+    watchCursor: startCursorPoll,
     syncCursor,
     boardRecord,
     replaceBoard,
@@ -1512,6 +1532,7 @@ export function createRoom(options: RoomOptions = {}) {
     disconnectCursor,
     checkCursorKey,
     cursorKeyStatus,
+    loadAccountCursorKey,
     saveCredential,
     revokeCredential,
     revokeToken,

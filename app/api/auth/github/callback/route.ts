@@ -43,6 +43,7 @@ export async function GET(request: Request): Promise<Response> {
   const room = await readyRoom();
   const person = projectMember(mapped.personId, mapped.name || profile.name, mapped.role, room.snapshot().project.id);
   room.ensurePerson(person);
+  await room.loadAccountCursorKey(person.id);
   const session = await store.createSession({ kind: "user", personId: person.id, githubLogin: mapped.githubLogin });
   const secure = secureRequest(request);
   const headers = new Headers({ location: `${origin}/project` });

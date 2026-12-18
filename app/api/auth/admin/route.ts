@@ -22,6 +22,7 @@ export async function POST(request: Request): Promise<Response> {
   const room = await readyRoom();
   const person = platformAdmin(room.snapshot().project.id);
   room.ensurePerson(person);
+  await room.loadAccountCursorKey(person.id);
   const session = await (await directory()).createSession({ kind: "admin", personId: person.id, githubLogin: null });
   return json(200, { ok: true }, cookieHeader(SESSION_COOKIE, session.id, 60 * 60 * 24 * 14, secureRequest(request)));
 }

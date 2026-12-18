@@ -6,6 +6,7 @@ import { canAnswerQuestion } from "@/lib/domain/lookup";
 import type { TaskStatus } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
 import { ActivityFeed } from "./ActivityFeed";
+import { BudgetPanel } from "./BudgetPanel";
 import { ConnectCursorKey } from "./ConnectCursorKey";
 import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
@@ -18,6 +19,7 @@ const boardSections: TaskStatus[] = ["in_progress", "needs_input", "up_next", "d
 
 const pageSections = [
   { id: "activity", label: "Activity" },
+  { id: "budget", label: "Budget" },
   { id: "agents", label: "Agents" },
   { id: "logs", label: "Logs" },
   { id: "request", label: "Request" },
@@ -33,6 +35,7 @@ const sectionLabel: Record<SectionId, string> = {
   up_next: "Up next",
   done: "Finished",
   activity: "Activity",
+  budget: "Budget",
   agents: "Agents",
   logs: "Logs",
   request: "Request",
@@ -159,6 +162,7 @@ export function ProjectRoom({ personId, platformAdmin }: { personId: string; pla
             />
           ) : null}
           {snapshot && section === "activity" ? <ActivityFeed room={snapshot} /> : null}
+          {snapshot && section === "budget" ? <BudgetPanel room={snapshot} person={seated} /> : null}
           {snapshot && section === "agents" && seated ? (
             <div className="flex flex-col gap-8">
               <ConnectCursorKey

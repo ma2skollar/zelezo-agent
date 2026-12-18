@@ -55,10 +55,35 @@ export type CreateCursorAgentInput = {
   startingRef?: string | null;
 };
 
+/** Token use reported by GET /v1/agents/{id}/usage for one Cursor account's agent. */
+export type CursorTokenUsage = {
+  inputTokens: number;
+  outputTokens: number;
+  cacheWriteTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+};
+
+export function emptyTokenUsage(): CursorTokenUsage {
+  return { inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, totalTokens: 0 };
+}
+
+export function addTokenUsage(left: CursorTokenUsage, right: CursorTokenUsage): CursorTokenUsage {
+  return {
+    inputTokens: left.inputTokens + right.inputTokens,
+    outputTokens: left.outputTokens + right.outputTokens,
+    cacheWriteTokens: left.cacheWriteTokens + right.cacheWriteTokens,
+    cacheReadTokens: left.cacheReadTokens + right.cacheReadTokens,
+    totalTokens: left.totalTokens + right.totalTokens,
+  };
+}
+
 export type CursorClient = {
   listAgents: (limit?: number) => Promise<CursorAgentListItem[]>;
   getRun: (agentId: string, runId: string) => Promise<CursorRun | null>;
   createAgent: (input: CreateCursorAgentInput) => Promise<{ agent: CursorAgentListItem; run: CursorRun | null }>;
+  /** Token use for one agent on the authenticated Cursor account. */
+  getUsage: (agentId: string) => Promise<CursorTokenUsage>;
   /** Follow-up (`steer` false) or steer into the active run (`steer` true). */
   sendRun: (agentId: string, text: string, steer: boolean) => Promise<{ delivery: string }>;
 };
@@ -86,6 +111,21 @@ export function cursorApiError(status: number, body: string): Error {
   }
   const detail = message.replace(/\s+/g, " ").trim();
   return new Error(code ? `Cursor API ${status} (${code}): ${detail}` : `Cursor API ${status}: ${detail}`);
+}
+
+function asUsage(raw: unknown): CursorTokenUsage {
+  const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const num = (key: string) => {
+    const value = record[key];
+    return typeof value === "number" && Number.isFinite(value) ? value : 0;
+  };
+  return {
+    inputTokens: num("inputTokens"),
+    outputTokens: num("outputTokens"),
+    cacheWriteTokens: num("cacheWriteTokens"),
+    cacheReadTokens: num("cacheReadTokens"),
+    totalTokens: num("totalTokens"),
+  };
 }
 
 function asAgent(raw: Record<string, unknown>): CursorAgentListItem {
@@ -164,6 +204,15 @@ export function createCursorClient(
           }
         : null;
       return { agent, run };
+    },
+    async getUsage(agentId) {
+      const data = await request<Record<string, unknown>>(`/v1/agents/${encodeURIComponent(agentId)}/usage`);
+      if (data.totalUsage && typeof data.totalUsage === "object") return asUsage(data.totalUsage);
+      const runs = Array.isArray(data.runs) ? data.runs : [];
+      return runs.reduce<CursorTokenUsage>((sum, item) => {
+        const record = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        return addTokenUsage(sum, asUsage(record.usage));
+      }, emptyTokenUsage());
     },
     async sendRun(agentId, text, steer) {
       const payload = steer ? { prompt: { text }, delivery: "steer" } : { prompt: { text } };

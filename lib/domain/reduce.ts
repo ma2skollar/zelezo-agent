@@ -1,4 +1,4 @@
-import { agents, people, projectShell } from "./catalog.ts";
+import { agents, emails, mailboxes, people, projectShell, pullRequests } from "./catalog.ts";
 import type { Question, RoomEvent, RoomState, Task } from "./types.ts";
 
 const LOG_LIMIT = 80;
@@ -10,6 +10,9 @@ export function emptyRoom(): RoomState {
     agents: agents.map((agent) => ({ ...agent })),
     tasks: [],
     questions: [],
+    mailboxes: mailboxes.map((mailbox) => ({ ...mailbox })),
+    emails: emails.map((email) => ({ ...email })),
+    pullRequests: pullRequests.map((pull) => ({ ...pull })),
     events: [],
   };
 }
@@ -25,11 +28,15 @@ function apply(state: RoomState, event: RoomEvent): RoomState {
     case "status_changed":
       return changeStatus(state, event);
     case "agent_update":
-      return state;
+      return addTokens(state, event);
     case "question":
       return addQuestion(state, event);
     case "answer":
       return answerQuestion(state, event);
+    case "email_linked":
+      return linkEmail(state, event);
+    case "email_triaged":
+      return triageEmail(state, event);
     default: {
       const unreachable: never = event.type;
       return unreachable;
@@ -89,6 +96,39 @@ function addQuestion(state: RoomState, event: RoomEvent): RoomState {
     ...state,
     questions: [...state.questions, question],
     tasks: state.tasks.map((task) => (task.id === event.taskId ? { ...task, status: "needs_input" } : task)),
+  };
+}
+
+function addTokens(state: RoomState, event: RoomEvent): RoomState {
+  if (!event.agentId || !event.tokens) return state;
+  return {
+    ...state,
+    agents: state.agents.map((agent) =>
+      agent.id === event.agentId ? { ...agent, tokens: agent.tokens + (event.tokens ?? 0) } : agent,
+    ),
+  };
+}
+
+function threadId(state: RoomState, emailId: string | undefined): string | null {
+  if (!emailId) return null;
+  return state.emails.find((email) => email.id === emailId)?.threadId ?? null;
+}
+
+function linkEmail(state: RoomState, event: RoomEvent): RoomState {
+  const thread = threadId(state, event.emailId);
+  if (!thread || !event.taskId) return state;
+  return {
+    ...state,
+    emails: state.emails.map((email) => (email.threadId === thread ? { ...email, taskId: event.taskId ?? null } : email)),
+  };
+}
+
+function triageEmail(state: RoomState, event: RoomEvent): RoomState {
+  const thread = threadId(state, event.emailId);
+  if (!thread || !event.triage) return state;
+  return {
+    ...state,
+    emails: state.emails.map((email) => (email.threadId === thread ? { ...email, triage: event.triage ?? null } : email)),
   };
 }
 

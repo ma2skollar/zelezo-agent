@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canManage, canSteerTask } from "../lib/domain/access.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { activityFrom, reduce } from "../lib/domain/reduce.ts";
 import { initialRoom } from "../lib/domain/seed.ts";
@@ -105,6 +106,7 @@ export function createRoom(options: RoomOptions = {}) {
         agentId,
         taskId,
         body,
+        tokens: 800,
       });
     },
     ask(input) {
@@ -148,7 +150,18 @@ export function createRoom(options: RoomOptions = {}) {
     emit();
   }
 
+  function actor(actorId: string) {
+    return state.people.find((person) => person.id === actorId);
+  }
+
+  function requireManager(actorId: string): Result | null {
+    if (canManage(actor(actorId))) return null;
+    return { ok: false, message: "A project manager adds and triages work." };
+  }
+
   function createTask(actorId: string, title: string): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
     const clean = title.trim();
     if (!clean) return { ok: false, message: "Give the task a title." };
     const taskId = `task-${randomUUID()}`;
@@ -169,6 +182,7 @@ export function createRoom(options: RoomOptions = {}) {
     const task = state.tasks.find((item) => item.id === taskId);
     if (!task) return { ok: false, message: "That task is not on the board." };
     if (task.status === "done") return { ok: false, message: "That task is already done." };
+    if (!canSteerTask(actor(actorId), task)) return { ok: false, message: "You steer your own cards." };
     if (!state.people.some((person) => person.id === assigneeId)) {
       return { ok: false, message: "That person is not on this project." };
     }
@@ -219,6 +233,79 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function createFromEmail(actorId: string, emailId: string): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    if (state.emails.some((item) => item.threadId === email.threadId && item.taskId)) {
+      return { ok: false, message: "That thread is already on a task." };
+    }
+    const title = email.subject.replace(/^re:\s*/i, "").trim().slice(0, 120);
+    const taskId = `task-${randomUUID()}`;
+    batch(() => {
+      push({
+        id: randomUUID(),
+        type: "task_created",
+        at: now(),
+        projectId: state.project.id,
+        actorId,
+        taskId,
+        personId: email.hintAssigneeId ?? undefined,
+        body: title,
+        status: "up_next",
+      });
+      push({
+        id: randomUUID(),
+        type: "email_linked",
+        at: now(),
+        projectId: state.project.id,
+        actorId,
+        emailId,
+        taskId,
+        body: email.subject,
+      });
+    });
+    return { ok: true };
+  }
+
+  function linkEmail(actorId: string, emailId: string, taskId: string): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    if (!state.tasks.some((task) => task.id === taskId)) return { ok: false, message: "That task is not on the board." };
+    push({
+      id: randomUUID(),
+      type: "email_linked",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      emailId,
+      taskId,
+      body: email.subject,
+    });
+    return { ok: true };
+  }
+
+  function triageEmail(actorId: string, emailId: string, triage: "feedback" | "bug" | "change" | "question" | "fyi"): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    push({
+      id: randomUUID(),
+      type: "email_triaged",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      emailId,
+      triage,
+      body: email.subject,
+    });
+    return { ok: true };
+  }
+
   function handle(socketId: string, message: ClientMessage): Result {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
@@ -230,6 +317,12 @@ export function createRoom(options: RoomOptions = {}) {
         return assign(actor, message.taskId, message.assigneeId, message.agentId);
       case "answer":
         return answer(actor, message.questionId, message.text);
+      case "create_from_email":
+        return createFromEmail(actor, message.emailId);
+      case "link_email":
+        return linkEmail(actor, message.emailId, message.taskId);
+      case "triage_email":
+        return triageEmail(actor, message.emailId, message.triage);
       default: {
         const unreachable: never = message;
         return unreachable;

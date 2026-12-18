@@ -1,7 +1,7 @@
 import type { Question, Task } from "../../lib/domain/types.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./types.ts";
 
-const claudeLines = [
+const sortLines = [
   "Reading the shared mailbox. 14 unread threads from tenants.",
   "Splitting threads into rent, repairs, and documents.",
   "Holding repair threads until the reply rule is settled.",
@@ -42,12 +42,12 @@ export class MockBridge implements AgentBridge {
   }
 
   start(ctx: BridgeContext): void {
-    if (this.id === "claude") this.ensureLoop(ctx);
+    if (this.id === "tom-grok") this.ensureLoop(ctx);
   }
 
   onAssigned(ctx: BridgeContext, task: Task): void {
     if (task.status === "needs_input") return;
-    if (this.id === "claude") {
+    if (this.id === "tom-grok") {
       this.ensureLoop(ctx);
       return;
     }
@@ -61,7 +61,7 @@ export class MockBridge implements AgentBridge {
   onAnswer(ctx: BridgeContext, question: Question, text: string): void {
     if (question.agentId !== this.id) return;
     ctx.setStatus(question.taskId, "in_progress", this.id, "Continuing from the answer.");
-    const lines = this.id === "opencode" ? openCodeLines(text) : [`Working from the answer: ${text}`, "Continuing the task."];
+    const lines = this.id === "sara-grok" ? openCodeLines(text) : [`Working from the answer: ${text}`, "Continuing the task."];
     this.play(ctx, question.taskId, lines);
   }
 
@@ -80,7 +80,7 @@ export class MockBridge implements AgentBridge {
     const tick = () => {
       const task = ctx.state().tasks.find((item) => item.agentId === this.id && item.status === "in_progress");
       if (task) {
-        const line = claudeLines[index % claudeLines.length] ?? claudeLines[0];
+        const line = sortLines[index % sortLines.length] ?? sortLines[0];
         index += 1;
         if (index % 2 === 0) ctx.recordUpdate(this.id, task.id, line);
         else ctx.setActivity(this.id, line);

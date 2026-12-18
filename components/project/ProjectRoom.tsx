@@ -2,10 +2,14 @@
 
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
+import { canManage, canSteerTask, roleLabel } from "@/lib/domain/access";
 import { people, seatIds } from "@/lib/domain/catalog";
 import { ActivityFeed } from "./ActivityFeed";
 import { AgentPanel } from "./AgentPanel";
+import { BudgetPanel } from "./BudgetPanel";
+import { EmailInbox } from "./EmailInbox";
 import { PresenceBar } from "./PresenceBar";
+import { PullList } from "./PullList";
 import { QuestionList } from "./QuestionList";
 import { TaskBoard } from "./TaskBoard";
 import { useRoom } from "./useRoom";
@@ -14,8 +18,10 @@ import { cn } from "@/lib/utils";
 const SEAT_KEY = "zelezo-seat";
 const tabs = [
   { id: "tasks", label: "Tasks" },
+  { id: "emails", label: "Emails" },
   { id: "agents", label: "Agents" },
-  { id: "activity", label: "Activity" },
+  { id: "budget", label: "Budget" },
+  { id: "pulls", label: "Pull requests" },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
@@ -49,11 +55,13 @@ export function ProjectRoom() {
     window.dispatchEvent(new Event("zelezo-seat"));
   }
 
-  const canAct = Boolean(seat && connected && snapshot);
+  const person = snapshot?.people.find((item) => item.id === seat);
+  const canAct = Boolean(person && connected && snapshot);
+  const manage = canManage(person);
 
   return (
     <div className="min-h-dvh overflow-x-clip">
-      <header className="sticky top-0 z-10 border-b border-line bg-background px-4 py-2 backdrop-blur sm:px-6 sm:py-3">
+      <header className="sticky top-0 z-10 border-b border-line bg-background px-4 py-2 sm:px-6 sm:py-3">
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
@@ -73,6 +81,25 @@ export function ProjectRoom() {
           {snapshot ? (
             <PresenceBar people={snapshot.people} presence={snapshot.presence} seat={seat} onSit={sit} />
           ) : null}
+          {snapshot ? (
+            <div className="flex gap-1 overflow-x-auto" role="tablist" aria-label="Project">
+              {tabs.map((item) => {
+                const selected = tab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => setTab(item.id)}
+                    className={cn("h-9 shrink-0 rounded-full px-4 text-sm", selected ? "bg-ink text-card" : "bg-paper text-ink")}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
       </header>
 
@@ -89,6 +116,7 @@ export function ProjectRoom() {
                   className="h-10 rounded-full bg-ink px-4 text-sm text-card"
                 >
                   Sit as {person.name}
+                  <span className="ml-2 text-xs opacity-80">{roleLabel(person.role)}</span>
                 </button>
               ))}
             </div>
@@ -114,50 +142,40 @@ export function ProjectRoom() {
               canAct={canAct}
               onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
             />
-            <div className="flex gap-1 lg:hidden" role="tablist" aria-label="Project">
-              {tabs.map((item) => {
-                const selected = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setTab(item.id)}
-                    className={cn(
-                      "h-9 flex-1 rounded-full text-sm",
-                      selected ? "bg-ink text-card" : "bg-paper text-ink",
-                    )}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="hidden min-w-0 gap-6 lg:grid lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.8fr)]">
-              <div className="flex min-w-0 flex-col gap-8">
-                <TaskBoard
-                  room={snapshot}
-                  canAct={canAct}
-                  onCreate={(title) => send({ type: "create_task", title })}
-                  onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
-                />
-                <ActivityFeed room={snapshot} />
+            <p className="text-sm text-muted">
+              {snapshot.tasks
+                .filter((task) => task.status === "in_progress")
+                .map((task) => `${snapshot.people.find((member) => member.id === task.assigneeId)?.name ?? "Someone"} · ${task.title}`)
+                .join("   ")}
+            </p>
+            {tab === "tasks" ? (
+              <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.8fr)]">
+                <div className="flex min-w-0 flex-col gap-8">
+                  <TaskBoard
+                    room={snapshot}
+                    canAct={canAct}
+                    canCreate={manage}
+                    canAssign={(task) => canSteerTask(person, task)}
+                    onCreate={(title) => send({ type: "create_task", title })}
+                    onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
+                  />
+                  <ActivityFeed room={snapshot} />
+                </div>
+                <AgentPanel room={snapshot} activity={snapshot.activity} />
               </div>
-              <AgentPanel room={snapshot} activity={snapshot.activity} />
-            </div>
-            <div className="min-w-0 lg:hidden">
-              {tab === "tasks" ? (
-                <TaskBoard
-                  room={snapshot}
-                  canAct={canAct}
-                  onCreate={(title) => send({ type: "create_task", title })}
-                  onAssign={(taskId, assigneeId, agentId) => send({ type: "assign", taskId, assigneeId, agentId })}
-                />
-              ) : null}
-              {tab === "agents" ? <AgentPanel room={snapshot} activity={snapshot.activity} /> : null}
-              {tab === "activity" ? <ActivityFeed room={snapshot} /> : null}
-            </div>
+            ) : null}
+            {tab === "emails" ? (
+              <EmailInbox
+                room={snapshot}
+                canManage={manage}
+                onCreate={(emailId) => send({ type: "create_from_email", emailId })}
+                onLink={(emailId, taskId) => send({ type: "link_email", emailId, taskId })}
+                onTriage={(emailId, triage) => send({ type: "triage_email", emailId, triage })}
+              />
+            ) : null}
+            {tab === "agents" ? <AgentPanel room={snapshot} activity={snapshot.activity} /> : null}
+            {tab === "budget" ? <BudgetPanel room={snapshot} person={person} /> : null}
+            {tab === "pulls" ? <PullList room={snapshot} person={person} /> : null}
           </>
         ) : null}
       </main>

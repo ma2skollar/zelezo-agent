@@ -1,23 +1,19 @@
-import { xai } from "@ai-sdk/xai";
+import { createXai } from "@ai-sdk/xai";
 import { generateText } from "ai";
 import type { Question, Task } from "../../lib/domain/types.ts";
 import { parseGrokReport, type GrokReport } from "./parse.ts";
+import { promptFor } from "./prompt.ts";
 import type { AgentBridge, BridgeContext } from "./types.ts";
 
 const modelId = "grok-4.7";
 
-function promptFor(task: Task, answer: string | null): string {
-  const decision = answer ? `A teammate answered: ${answer}` : "Nobody has answered a question yet.";
-  return `You are Grok Build, a coding agent the whole team can see in a shared project room. Speak in short sentences a teammate can read aloud. Do not invent client facts.
-
-Project: Hausverwaltung Lindenhof, an email module for tenant mail.
-Task: ${task.title}
-${decision}
-
-Return JSON only, with no markdown:
-{"activity":"one short present-tense line","update":"one or two sentences of progress","status":"in_progress"|"needs_input"|"done","question":null|{"body":"one question","choices":["first choice","second choice"]}}
-
-Ask a question only when a person must decide. Otherwise question is null.`;
+export async function completeWithGrok(apiKey: string, model: string, prompt: string): Promise<string> {
+  const { text } = await generateText({
+    model: createXai({ apiKey })(model),
+    abortSignal: AbortSignal.timeout(25_000),
+    prompt,
+  });
+  return text;
 }
 
 export class GrokBridge implements AgentBridge {
@@ -46,11 +42,17 @@ export class GrokBridge implements AgentBridge {
 
   private async run(ctx: BridgeContext, task: Task, answer: string | null): Promise<void> {
     try {
-      const { text } = await generateText({
-        model: xai(modelId),
-        abortSignal: AbortSignal.timeout(25_000),
-        prompt: promptFor(task, answer),
-      });
+      const apiKey = process.env.XAI_API_KEY;
+      if (!apiKey) {
+        ctx.recordUpdate(this.id, task.id, "Grok Build has no API key. The task stays in progress.");
+        return;
+      }
+      const project = ctx.state().project;
+      const text = await completeWithGrok(
+        apiKey,
+        modelId,
+        promptFor(task, answer, project.client, project.request),
+      );
       const report = parseGrokReport(text);
       if (!report) {
         ctx.recordUpdate(this.id, task.id, "Grok Build came back with nothing to show.");

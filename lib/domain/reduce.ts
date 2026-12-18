@@ -25,6 +25,9 @@ function apply(state: RoomState, event: RoomEvent): RoomState {
     case "status_changed":
       return changeStatus(state, event);
     case "agent_update":
+    case "session_started":
+    case "session_ended":
+    case "credential_set":
       return state;
     case "question":
       return addQuestion(state, event);
@@ -39,10 +42,13 @@ function apply(state: RoomState, event: RoomEvent): RoomState {
 
 function addTask(state: RoomState, event: RoomEvent): RoomState {
   if (!event.taskId || state.tasks.some((task) => task.id === event.taskId)) return state;
+  const primary = event.personId ?? null;
+  const assigneeIds = event.assigneeIds?.length ? event.assigneeIds : primary ? [primary] : [];
   const task: Task = {
     id: event.taskId,
     title: event.body,
-    assigneeId: event.personId ?? null,
+    assigneeId: assigneeIds[0] ?? primary,
+    assigneeIds,
     agentId: event.agentId ?? null,
     status: event.status ?? "up_next",
   };
@@ -55,9 +61,15 @@ function assignTask(state: RoomState, event: RoomEvent): RoomState {
     ...state,
     tasks: state.tasks.map((task) => {
       if (task.id !== event.taskId) return task;
+      const assigneeIds = event.assigneeIds?.length
+        ? event.assigneeIds
+        : event.personId
+          ? [event.personId]
+          : task.assigneeIds;
       return {
         ...task,
-        assigneeId: event.personId ?? task.assigneeId,
+        assigneeId: assigneeIds[0] ?? task.assigneeId,
+        assigneeIds,
         agentId: event.agentId === undefined ? task.agentId : event.agentId,
       };
     }),
@@ -84,6 +96,7 @@ function addQuestion(state: RoomState, event: RoomEvent): RoomState {
     choices: event.choices ?? [],
     answer: null,
     answeredBy: null,
+    sessionId: event.sessionId ?? null,
   };
   return {
     ...state,

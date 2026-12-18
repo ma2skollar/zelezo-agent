@@ -1,0 +1,40 @@
+import type { Schedule } from "./bridges/types.ts";
+import { openStore } from "./mongo-store.ts";
+import { createRoom, type Room } from "./room.ts";
+import { resolveSecret } from "./secrets.ts";
+import type { RoomStore } from "./store.ts";
+
+type AppEnv = {
+  MONGODB_URI?: string;
+  XAI_API_KEY?: string;
+  ZELEZO_SECRET_KEY?: string;
+  [key: string]: string | undefined;
+};
+
+export async function bootRoom(
+  env: AppEnv,
+  options: { store?: RoomStore; secret?: string; autostart?: boolean; schedule?: Schedule; now?: () => string } = {},
+): Promise<Room> {
+  const store = options.store ?? (await openStore(env));
+  const secret = options.secret ?? resolveSecret(env.ZELEZO_SECRET_KEY);
+  const [events, sessions, credentials, tokens] = await Promise.all([
+    store.loadEvents(),
+    store.loadSessions(),
+    store.loadCredentials(),
+    store.loadTokens(),
+  ]);
+  const room = createRoom({
+    autostart: options.autostart,
+    schedule: options.schedule,
+    now: options.now,
+    env,
+    store,
+    secret,
+    replay: events.length > 0 ? events : undefined,
+    sessions,
+    credentials,
+    tokens,
+  });
+  await room.flushed();
+  return room;
+}

@@ -23,7 +23,7 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory. Restarting the process restores the Lindenhof seed.
+The room keeps its state in memory until `MONGODB_URI` is set. With MongoDB (the Vercel integration injects that variable), events, sessions, and chat turns survive a restart. Saved model keys also need `ZELEZO_SECRET_KEY`, or they cannot be opened after a restart. Without either variable, restarting the process restores the Lindenhof seed.
 
 ## What you can do
 
@@ -48,10 +48,17 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 | `agent_update` | What an agent is doing | `agentId`, `taskId`, `body` |
 | `question` | An agent needs a decision | `agentId`, `taskId`, `personId`, `body`, `choices` |
 | `answer` | Someone answered in the room | `questionId`, `body` |
+| `session_started` | An agent session opened on a task | `taskId`, `sessionId`, `body` |
+| `session_ended` | That session closed | `taskId`, `sessionId` |
+| `credential_set` | Someone saved a model key (the secret is not in the log) | `body` |
 
 Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
 
-Wire messages from a browser are `join`, `create_task`, `assign`, and `answer`. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+Wire messages from a browser are `join`, `create_task`, `assign`, `answer`, `set_credential`, `revoke_credential`, `start_agent`, and `bind_session`. `assign` still takes `assigneeId` and may also take `assigneeIds` when more than one developer owns the task. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+
+Chat turns are not part of the snapshot. `GET /api/tasks/:id/transcript` returns sessions and turns. A project manager can read every log. A developer can read logs for tasks they are assigned to, and their own.
+
+`POST /api/credentials` stores an encrypted provider key. `POST /api/tokens` mints a `zl_live_…` token (shown once) for the proxy, MCP, and ingest. `POST /api/proxy/v1/chat/completions` is an OpenAI-compatible proxy: send `Authorization: Bearer <token>` and a model id such as `openai:gpt-4.1-mini`. Bind the task with `X-Zelezo-Task-Id`, `POST /api/proxy/v1/t/:taskId/chat/completions`, or MCP `bind_task`. `POST /mcp` is a Streamable HTTP MCP endpoint with `list_tasks`, `get_task_context`, `bind_task`, `post_update`, `set_status`, `ask_team`, and `get_answer`. `ask_team` can wait on `waitMs` until someone answers in the room. `POST /api/ingest/turns` is the hook path for tools that cannot use the proxy.
 
 ## File map
 
@@ -60,7 +67,9 @@ lib/domain/        types, seed, reduce, the wire protocol
 server/room.ts     in-memory project, presence, commands
 server/realtime.ts WebSocket on /realtime
 server/index.ts    Next.js plus the room, one port
-server/bridges/    AgentBridge, the mock, and Grok
+server/bridges/    AgentBridge, the mock, Grok, and other providers
+server/mongo-store.ts  MongoDB store used when MONGODB_URI is set
+server/api.ts      transcripts, credentials, tokens, proxy, ingest, MCP
 app/project/       the project view
 components/project the board, agents, questions, presence
 ```

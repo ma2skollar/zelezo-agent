@@ -14,12 +14,36 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("assign"),
     taskId: z.string().trim().min(1).max(80),
     assigneeId: z.string().trim().min(1).max(40),
+    assigneeIds: z.array(z.string().trim().min(1).max(40)).max(12).optional(),
     agentId: z.string().trim().min(1).max(40).nullable(),
   }),
   z.object({
     type: z.literal("answer"),
     questionId: z.string().trim().min(1).max(80),
     text: z.string().trim().min(1).max(500),
+  }),
+  z.object({
+    type: z.literal("set_credential"),
+    provider: z.string().trim().min(1).max(40),
+    apiKey: z.string().trim().min(1).max(500),
+    defaultModel: z.string().trim().min(1).max(120),
+    label: z.string().trim().max(80).optional(),
+    baseUrl: z.string().trim().max(300).optional(),
+    shared: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("revoke_credential"),
+    credentialId: z.string().trim().min(1).max(80),
+  }),
+  z.object({
+    type: z.literal("start_agent"),
+    taskId: z.string().trim().min(1).max(80),
+    credentialId: z.string().trim().min(1).max(80),
+    model: z.string().trim().min(1).max(120).optional(),
+  }),
+  z.object({
+    type: z.literal("bind_session"),
+    taskId: z.string().trim().min(1).max(80),
   }),
 ]);
 

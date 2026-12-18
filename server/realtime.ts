@@ -37,7 +37,7 @@ export function attachRealtime(server: Server, room: Room) {
 
     ws.on("message", (data) => {
       const raw = data.toString();
-      if (raw.length > 8_000) {
+      if (raw.length > 20_000) {
         send(ws, { type: "error", message: "That message is too long." });
         return;
       }

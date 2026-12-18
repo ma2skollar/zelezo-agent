@@ -1,21 +1,86 @@
 import { randomUUID } from "node:crypto";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
-import { activityFrom, reduce } from "../lib/domain/reduce.ts";
+import { providerById, providerLabel } from "../lib/domain/providers.ts";
+import { activityFrom, emptyRoom, reduce } from "../lib/domain/reduce.ts";
 import { initialRoom } from "../lib/domain/seed.ts";
-import type { RoomEvent, RoomState, Snapshot, TaskStatus } from "../lib/domain/types.ts";
+import type {
+  AgentSession,
+  CredentialView,
+  RoomEvent,
+  RoomState,
+  SessionSource,
+  Snapshot,
+  Task,
+  TaskStatus,
+  TokenScope,
+  TokenView,
+  TurnRole,
+} from "../lib/domain/types.ts";
 import { createBridges } from "./bridges/index.ts";
+import { completeWithGrok } from "./bridges/grok.ts";
+import { parseGrokReport } from "./bridges/parse.ts";
+import { promptFor } from "./bridges/prompt.ts";
+import { completeWithProvider } from "./bridges/providers.ts";
 import { liveSchedule } from "./bridges/schedule.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
+import type { ChatMessage } from "./llm-proxy.ts";
+import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
+import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
 
 type Result = { ok: true } | { ok: false; message: string };
 
 type RoomOptions = {
   autostart?: boolean;
   schedule?: Schedule;
-  env?: { XAI_API_KEY?: string };
+  env?: {
+    XAI_API_KEY?: string;
+    ZELEZO_SECRET_KEY?: string;
+    [key: string]: string | undefined;
+  };
   bridges?: Record<string, AgentBridge>;
   now?: () => string;
+  store?: RoomStore;
+  replay?: RoomEvent[];
+  sessions?: AgentSession[];
+  credentials?: StoredCredential[];
+  tokens?: StoredToken[];
+  secret?: string;
 };
+
+type OpenSession = {
+  taskId: string;
+  personId: string;
+  agentId: string | null;
+  source: SessionSource;
+  provider: string;
+  model: string;
+};
+
+function unique(ids: string[]): string[] {
+  return [...new Set(ids.filter(Boolean))];
+}
+
+function credentialView(credential: StoredCredential): CredentialView {
+  return {
+    id: credential.id,
+    ownerPersonId: credential.ownerPersonId,
+    provider: credential.provider,
+    label: credential.label,
+    defaultModel: credential.defaultModel,
+    baseUrl: credential.baseUrl,
+  };
+}
+
+function tokenView(token: StoredToken): TokenView {
+  return {
+    id: token.id,
+    personId: token.personId,
+    name: token.name,
+    scopes: [...token.scopes],
+    activeTaskId: token.activeTaskId,
+    revoked: Boolean(token.revokedAt),
+  };
+}
 
 export function createRoom(options: RoomOptions = {}) {
   const schedule = options.schedule ?? liveSchedule;
@@ -23,11 +88,33 @@ export function createRoom(options: RoomOptions = {}) {
     options.bridges ??
     createBridges({ XAI_API_KEY: options.env?.XAI_API_KEY ?? process.env.XAI_API_KEY }, schedule);
   const now = options.now ?? (() => new Date().toISOString());
-  let state = initialRoom();
+  const store = options.store ?? createMemoryStore();
+  const secret = options.secret ?? resolveSecret(options.env?.ZELEZO_SECRET_KEY ?? process.env.ZELEZO_SECRET_KEY);
+  let state = options.replay?.length ? options.replay.reduce(reduce, emptyRoom()) : initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
+  let tail = Promise.resolve();
+  const sessions: AgentSession[] = (options.sessions ?? []).map((session) => ({ ...session }));
+  const credentials = new Map<string, StoredCredential & { apiKey: string }>();
+  const tokens: StoredToken[] = (options.tokens ?? []).map((token) => ({ ...token, scopes: [...token.scopes] }));
+  const activeTask = new Map<string, string>();
+  const waiters = new Map<string, (text: string) => void>();
+
+  for (const stored of options.credentials ?? []) {
+    try {
+      credentials.set(stored.id, { ...stored, apiKey: openSecret(stored, secret) });
+    } catch (error) {
+      console.error("Skipping a credential that could not be opened.", error instanceof Error ? error.message : "unknown");
+    }
+  }
+
+  function persist(work: () => Promise<void>) {
+    tail = tail.then(work).catch((error) => {
+      console.error("Room persist failed", error instanceof Error ? error.message : "unknown");
+    });
+  }
 
   function snapshot(): Snapshot {
     const online = new Set(seats.values());
@@ -35,6 +122,9 @@ export function createRoom(options: RoomOptions = {}) {
       ...state,
       activity: { ...activity },
       presence: state.people.map((person) => ({ personId: person.id, online: online.has(person.id) })),
+      sessions: sessions.map((session) => ({ ...session })),
+      credentials: [...credentials.values()].map(credentialView),
+      tokens: tokens.map(tokenView),
     };
   }
 
@@ -56,10 +146,157 @@ export function createRoom(options: RoomOptions = {}) {
 
   function push(event: RoomEvent): void {
     state = reduce(state, event);
-    if ((event.type === "agent_update" || event.type === "question") && event.agentId) {
+    if ((event.type === "agent_update" || event.type === "question") && event.agentId && !event.agentId.startsWith("model:")) {
       activity[event.agentId] = event.body;
     }
+    persist(() => store.appendEvent(event));
+    if (
+      event.type === "task_created" ||
+      event.type === "task_assigned" ||
+      event.type === "status_changed" ||
+      event.type === "question"
+    ) {
+      persist(() => store.saveTasks(state.tasks));
+    }
     emit();
+  }
+
+  if (!options.replay?.length) {
+    for (const event of state.events) persist(() => store.appendEvent(event));
+    persist(async () => {
+      await store.saveProject(state.project);
+      await store.savePeople(state.people);
+      await store.saveTasks(state.tasks);
+    });
+  }
+
+  function touch(session: AgentSession, patch: Partial<AgentSession>): void {
+    Object.assign(session, patch, { lastActivityAt: now() });
+    const copy = { ...session };
+    persist(() => store.saveSession(copy));
+  }
+
+  function openSession(input: OpenSession): AgentSession {
+    const existing = sessions.find(
+      (session) =>
+        session.taskId === input.taskId &&
+        session.source === input.source &&
+        session.provider === input.provider &&
+        session.personId === input.personId &&
+        (session.status === "running" || session.status === "waiting_input"),
+    );
+    if (existing) return existing;
+    const session: AgentSession = {
+      id: randomUUID(),
+      projectId: state.project.id,
+      taskId: input.taskId,
+      personId: input.personId,
+      agentId: input.agentId,
+      source: input.source,
+      provider: input.provider,
+      model: input.model,
+      status: "running",
+      startedAt: now(),
+      endedAt: null,
+      lastActivityAt: now(),
+    };
+    sessions.push(session);
+    persist(() => store.saveSession({ ...session }));
+    push({
+      id: randomUUID(),
+      type: "session_started",
+      at: now(),
+      projectId: state.project.id,
+      actorId: input.personId,
+      personId: input.personId,
+      agentId: input.agentId,
+      taskId: input.taskId,
+      sessionId: session.id,
+      body: `${providerLabel(input.provider)} · ${input.model}`,
+    });
+    return session;
+  }
+
+  function logTurn(
+    session: AgentSession,
+    input: { role: TurnRole; content: string; model?: string | null; inputTokens?: number | null; outputTokens?: number | null },
+  ): void {
+    touch(session, {});
+    persist(() =>
+      store
+        .appendTurn({
+          sessionId: session.id,
+          projectId: state.project.id,
+          taskId: session.taskId,
+          personId: session.personId,
+          role: input.role,
+          content: input.content,
+          toolName: null,
+          toolCallId: null,
+          toolArgs: null,
+          toolResult: null,
+          model: input.model ?? session.model,
+          inputTokens: input.inputTokens ?? null,
+          outputTokens: input.outputTokens ?? null,
+          createdAt: now(),
+        })
+        .then(() => undefined),
+    );
+  }
+
+  function publishUpdate(actorId: string, agentId: string | null, taskId: string, body: string): void {
+    push({
+      id: randomUUID(),
+      type: "agent_update",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      agentId,
+      taskId,
+      body,
+    });
+  }
+
+  function createQuestion(input: {
+    agentId: string;
+    taskId: string;
+    personId: string;
+    body: string;
+    choices: string[];
+    sessionId: string | null;
+  }): string {
+    const id = randomUUID();
+    push({
+      id,
+      type: "question",
+      at: now(),
+      projectId: state.project.id,
+      actorId: input.agentId,
+      agentId: input.agentId,
+      taskId: input.taskId,
+      personId: input.personId,
+      body: input.body,
+      choices: input.choices,
+      sessionId: input.sessionId ?? undefined,
+    });
+    const session = input.sessionId ? sessions.find((item) => item.id === input.sessionId) : undefined;
+    if (session) touch(session, { status: "waiting_input" });
+    persist(() =>
+      store.saveQuestion({
+        id,
+        projectId: state.project.id,
+        taskId: input.taskId,
+        sessionId: input.sessionId,
+        personId: input.personId,
+        body: input.body,
+        choices: input.choices,
+        status: "open",
+        answer: null,
+        answeredBy: null,
+        answeredAt: null,
+      }),
+    );
+    return id;
   }
 
   const ctx: BridgeContext = {
@@ -83,30 +320,24 @@ export function createRoom(options: RoomOptions = {}) {
       emit();
     },
     recordUpdate(agentId: string, taskId: string, body: string) {
-      push({
-        id: randomUUID(),
-        type: "agent_update",
-        at: now(),
-        projectId: state.project.id,
-        actorId: agentId,
-        agentId,
-        taskId,
-        body,
-      });
+      const task = state.tasks.find((item) => item.id === taskId);
+      const agent = state.agents.find((item) => item.id === agentId);
+      const personId = task?.assigneeId ?? agent?.ownerId;
+      if (task && personId) {
+        const session = openSession({
+          taskId,
+          personId,
+          agentId,
+          source: "mock",
+          provider: agent?.runtime ?? "mock",
+          model: agent?.name ?? agentId,
+        });
+        logTurn(session, { role: "assistant", content: body });
+      }
+      publishUpdate(agentId, agentId, taskId, body);
     },
     ask(input) {
-      push({
-        id: randomUUID(),
-        type: "question",
-        at: now(),
-        projectId: state.project.id,
-        actorId: input.agentId,
-        agentId: input.agentId,
-        taskId: input.taskId,
-        personId: input.personId,
-        body: input.body,
-        choices: input.choices,
-      });
+      createQuestion({ ...input, sessionId: null });
     },
   };
 
@@ -147,11 +378,18 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
-  function assign(actorId: string, taskId: string, assigneeId: string, agentId: string | null): Result {
+  function assign(
+    actorId: string,
+    taskId: string,
+    assigneeId: string,
+    agentId: string | null,
+    extra: string[] = [],
+  ): Result {
     const task = state.tasks.find((item) => item.id === taskId);
     if (!task) return { ok: false, message: "That task is not on the board." };
     if (task.status === "done") return { ok: false, message: "That task is already done." };
-    if (!state.people.some((person) => person.id === assigneeId)) {
+    const assigneeIds = unique([assigneeId, ...extra]);
+    if (assigneeIds.some((id) => !state.people.some((person) => person.id === id))) {
       return { ok: false, message: "That person is not on this project." };
     }
     if (agentId && !bridges[agentId]) return { ok: false, message: "That agent is not on this project." };
@@ -163,7 +401,8 @@ export function createRoom(options: RoomOptions = {}) {
         projectId: state.project.id,
         actorId,
         taskId,
-        personId: assigneeId,
+        personId: assigneeIds[0],
+        assigneeIds,
         agentId,
         body: task.title,
       });
@@ -175,6 +414,63 @@ export function createRoom(options: RoomOptions = {}) {
       }
     });
     return { ok: true };
+  }
+
+  function credentialFor(session: AgentSession): (StoredCredential & { apiKey: string }) | undefined {
+    return [...credentials.values()].find(
+      (item) =>
+        item.provider === session.provider && (item.ownerPersonId === null || item.ownerPersonId === session.personId),
+    );
+  }
+
+  async function runInApp(session: AgentSession, task: Task, answer: string | null): Promise<void> {
+    const credential = credentialFor(session);
+    if (!credential) {
+      publishUpdate(session.personId, session.agentId, task.id, "No model key is saved for this session.");
+      touch(session, { status: "error", endedAt: now() });
+      return;
+    }
+    const prompt = promptFor(task, answer, state.project.client, state.project.request);
+    logTurn(session, { role: "user", content: prompt, model: session.model });
+    try {
+      const text =
+        session.provider === "xai"
+          ? await completeWithGrok(credential.apiKey, session.model, prompt)
+          : await completeWithProvider({
+              provider: session.provider,
+              apiKey: credential.apiKey,
+              model: session.model,
+              baseUrl: credential.baseUrl,
+              prompt,
+            });
+      logTurn(session, { role: "assistant", content: text, model: session.model });
+      const report = parseGrokReport(text);
+      if (!report) {
+        publishUpdate(`model:${session.provider}`, session.agentId, task.id, "The model came back with nothing to show.");
+        return;
+      }
+      publishUpdate(`model:${session.provider}`, session.agentId, task.id, report.update);
+      if (session.agentId) ctx.setActivity(session.agentId, report.activity);
+      if (report.question) {
+        const personId = task.assigneeId ?? session.personId;
+        createQuestion({
+          agentId: `model:${session.provider}`,
+          taskId: task.id,
+          personId,
+          body: report.question.body,
+          choices: report.question.choices,
+          sessionId: session.id,
+        });
+        return;
+      }
+      ctx.setStatus(task.id, report.status, `model:${session.provider}`, report.update);
+      if (report.status === "done") touch(session, { status: "done", endedAt: now() });
+      else touch(session, { status: "running" });
+    } catch (error) {
+      console.error("In-app model failed", error instanceof Error ? error.message : "unknown");
+      publishUpdate(session.personId, session.agentId, task.id, "The model could not be reached. The task stays in progress.");
+      touch(session, { status: "error" });
+    }
   }
 
   function answer(actorId: string, questionId: string, text: string): Result {
@@ -196,9 +492,168 @@ export function createRoom(options: RoomOptions = {}) {
         agentId: question.agentId,
         body: clean,
       });
+      persist(() =>
+        store.saveQuestion({
+          id: question.id,
+          projectId: state.project.id,
+          taskId: question.taskId,
+          sessionId: question.sessionId,
+          personId: question.personId,
+          body: question.body,
+          choices: question.choices,
+          status: "answered",
+          answer: clean,
+          answeredBy: actorId,
+          answeredAt: now(),
+        }),
+      );
+      const waiting = waiters.get(questionId);
+      if (waiting) {
+        waiters.delete(questionId);
+        waiting(clean);
+      }
+      const session = question.sessionId ? sessions.find((item) => item.id === question.sessionId) : undefined;
+      if (session?.source === "in_app") {
+        const task = state.tasks.find((item) => item.id === question.taskId);
+        touch(session, { status: "running" });
+        ctx.setStatus(question.taskId, "in_progress", session.personId, "Continuing from the answer.");
+        if (task) void runInApp(session, task, clean);
+        return;
+      }
       bridges[question.agentId]?.onAnswer(ctx, question, clean);
     });
     return { ok: true };
+  }
+
+  function saveCredential(
+    actorId: string,
+    input: { provider: string; apiKey: string; defaultModel: string; label?: string; baseUrl?: string; shared?: boolean },
+  ): Result {
+    const provider = providerById(input.provider);
+    if (!provider) return { ok: false, message: "That provider is not supported." };
+    if (!input.apiKey.trim()) return { ok: false, message: "Paste an API key." };
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!actor) return { ok: false, message: "That person is not on this project." };
+    if (input.shared && actor.role !== "pm") return { ok: false, message: "Only a project manager can share a key." };
+    const sealed = sealSecret(input.apiKey.trim(), secret);
+    const credential: StoredCredential & { apiKey: string } = {
+      id: randomUUID(),
+      ownerPersonId: input.shared ? null : actorId,
+      provider: provider.id,
+      label: input.label?.trim() || provider.label,
+      defaultModel: input.defaultModel.trim() || provider.defaultModel,
+      baseUrl: input.baseUrl?.trim() || null,
+      createdAt: now(),
+      apiKey: input.apiKey.trim(),
+      ...sealed,
+    };
+    credentials.set(credential.id, credential);
+    const stored: StoredCredential = {
+      id: credential.id,
+      ownerPersonId: credential.ownerPersonId,
+      provider: credential.provider,
+      label: credential.label,
+      defaultModel: credential.defaultModel,
+      baseUrl: credential.baseUrl,
+      createdAt: credential.createdAt,
+      encryptedApiKey: credential.encryptedApiKey,
+      keyNonce: credential.keyNonce,
+      keyTag: credential.keyTag,
+    };
+    persist(() => store.saveCredential(stored));
+    push({
+      id: randomUUID(),
+      type: "credential_set",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      personId: actorId,
+      body: `${credential.label} (${provider.label})`,
+    });
+    return { ok: true };
+  }
+
+  function revokeCredential(actorId: string, credentialId: string): Result {
+    const credential = credentials.get(credentialId);
+    if (!credential) return { ok: false, message: "That key is not saved." };
+    const actor = state.people.find((person) => person.id === actorId);
+    const owns = credential.ownerPersonId === actorId;
+    if (!owns && actor?.role !== "pm") return { ok: false, message: "You cannot remove that key." };
+    credentials.delete(credentialId);
+    persist(() => store.deleteCredential(credentialId));
+    emit();
+    return { ok: true };
+  }
+
+  function startAgent(actorId: string, taskId: string, credentialId: string, model?: string): Result {
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!task) return { ok: false, message: "That task is not on the board." };
+    if (task.status === "done") return { ok: false, message: "That task is already done." };
+    const credential = credentials.get(credentialId);
+    if (!credential) return { ok: false, message: "Save a model key first." };
+    if (credential.ownerPersonId && credential.ownerPersonId !== actorId) {
+      return { ok: false, message: "That key belongs to someone else." };
+    }
+    const session = openSession({
+      taskId,
+      personId: actorId,
+      agentId: task.agentId,
+      source: "in_app",
+      provider: credential.provider,
+      model: model?.trim() || credential.defaultModel,
+    });
+    if (task.status === "up_next" || task.status === "needs_input") {
+      ctx.setStatus(taskId, "in_progress", actorId, "Picked up the task.");
+    }
+    const current = state.tasks.find((item) => item.id === taskId) ?? task;
+    void runInApp(session, current, null);
+    return { ok: true };
+  }
+
+  function bindSession(actorId: string, taskId: string): Result {
+    if (!state.tasks.some((task) => task.id === taskId)) return { ok: false, message: "That task is not on the board." };
+    activeTask.set(actorId, taskId);
+    return { ok: true };
+  }
+
+  function mintToken(personId: string, name: string, scopes: TokenScope[], taskId?: string | null): { id: string; name: string; token: string } {
+    const raw = mintRawToken();
+    const stored: StoredToken = {
+      id: randomUUID(),
+      personId,
+      name: name.trim(),
+      tokenHash: hashToken(raw),
+      scopes,
+      activeTaskId: taskId ?? activeTask.get(personId) ?? null,
+      createdAt: now(),
+      lastUsedAt: null,
+      revokedAt: null,
+    };
+    tokens.push(stored);
+    persist(() => store.saveToken({ ...stored, scopes: [...stored.scopes] }));
+    emit();
+    return { id: stored.id, name: stored.name, token: raw };
+  }
+
+  function findToken(raw: string): StoredToken | null {
+    const token = tokens.find((item) => item.tokenHash === hashToken(raw) && !item.revokedAt);
+    if (!token) return null;
+    token.lastUsedAt = now();
+    persist(() => store.saveToken({ ...token, scopes: [...token.scopes] }));
+    return token;
+  }
+
+  function canReadTask(personId: string, taskId: string): boolean {
+    const who = state.people.find((person) => person.id === personId);
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!who || !task) return false;
+    if (who.role === "pm") return true;
+    return task.assigneeId === personId || task.assigneeIds.includes(personId);
+  }
+
+  function canReadPerson(actorId: string, subjectId: string): boolean {
+    if (actorId === subjectId) return true;
+    return state.people.find((person) => person.id === actorId)?.role === "pm";
   }
 
   function handle(socketId: string, message: ClientMessage): Result {
@@ -209,14 +664,44 @@ export function createRoom(options: RoomOptions = {}) {
       case "create_task":
         return createTask(actor, message.title);
       case "assign":
-        return assign(actor, message.taskId, message.assigneeId, message.agentId);
+        return assign(actor, message.taskId, message.assigneeId, message.agentId, message.assigneeIds);
       case "answer":
         return answer(actor, message.questionId, message.text);
+      case "set_credential":
+        return saveCredential(actor, message);
+      case "revoke_credential":
+        return revokeCredential(actor, message.credentialId);
+      case "start_agent":
+        return startAgent(actor, message.taskId, message.credentialId, message.model);
+      case "bind_session":
+        return bindSession(actor, message.taskId);
       default: {
         const unreachable: never = message;
         return unreachable;
       }
     }
+  }
+
+  function waitForAnswer(questionId: string, ms: number): Promise<string | null> {
+    const existing = state.questions.find((question) => question.id === questionId);
+    if (!existing) return Promise.resolve(null);
+    if (existing.answer) return Promise.resolve(existing.answer);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        waiters.delete(questionId);
+        resolve(null);
+      }, ms);
+      waiters.set(questionId, (text) => {
+        clearTimeout(timer);
+        resolve(text);
+      });
+    });
+  }
+
+  function requireTask(taskId: string): Task | Result {
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!task) return { ok: false, message: "That task is not on the board." };
+    return task;
   }
 
   if (options.autostart !== false) {
@@ -231,6 +716,175 @@ export function createRoom(options: RoomOptions = {}) {
     },
     handle,
     leave,
+    flushed: () => tail,
+    saveCredential,
+    revokeCredential,
+    startAgent,
+    mintToken,
+    findToken,
+    openCredential(credentialId: string): string | null {
+      return credentials.get(credentialId)?.apiKey ?? null;
+    },
+    canReadTask,
+    canReadPerson,
+    bindToken(tokenId: string, taskId: string): Result {
+      const token = tokens.find((item) => item.id === tokenId && !item.revokedAt);
+      const task = requireTask(taskId);
+      if (!token) return { ok: false, message: "That token is not active." };
+      if ("ok" in task) return task;
+      token.activeTaskId = taskId;
+      activeTask.set(token.personId, taskId);
+      persist(() => store.saveToken({ ...token, scopes: [...token.scopes] }));
+      emit();
+      return { ok: true };
+    },
+    postUpdate(personId: string, taskId: string, body: string): Result {
+      const task = requireTask(taskId);
+      if ("ok" in task) return task;
+      const clean = body.trim();
+      if (!clean) return { ok: false, message: "Write an update first." };
+      const session = openSession({
+        taskId,
+        personId,
+        agentId: task.agentId,
+        source: "mcp",
+        provider: "external",
+        model: "external",
+      });
+      logTurn(session, { role: "assistant", content: clean, model: "external" });
+      publishUpdate(personId, task.agentId, taskId, clean);
+      return { ok: true };
+    },
+    setExternalStatus(personId: string, taskId: string, status: TaskStatus): Result {
+      const task = requireTask(taskId);
+      if ("ok" in task) return task;
+      ctx.setStatus(taskId, status, personId, `Marked ${status.replace(/_/g, " ")}.`);
+      return { ok: true };
+    },
+    askTeam(personId: string, taskId: string, body: string, choices: string[]): Result & { questionId?: string } {
+      const task = requireTask(taskId);
+      if ("ok" in task) return task;
+      const clean = body.trim();
+      const options = choices.map((choice) => choice.trim()).filter(Boolean).slice(0, 3);
+      if (!clean) return { ok: false, message: "Write a question first." };
+      if (options.length < 2) return { ok: false, message: "Give at least two choices." };
+      const session = openSession({
+        taskId,
+        personId,
+        agentId: task.agentId,
+        source: "mcp",
+        provider: "external",
+        model: "external",
+      });
+      logTurn(session, { role: "assistant", content: clean, model: "external" });
+      const questionId = createQuestion({
+        agentId: "model:external",
+        taskId,
+        personId: task.assigneeId ?? personId,
+        body: clean,
+        choices: options,
+        sessionId: session.id,
+      });
+      return { ok: true, questionId };
+    },
+    waitForAnswer,
+    activeTaskFor(personId: string): string | null {
+      return activeTask.get(personId) ?? null;
+    },
+    async listTurns(filter: { taskId?: string; personId?: string; sessionId?: string; limit?: number }) {
+      await tail;
+      return store.listTurns(filter);
+    },
+    async recordProxy(input: {
+      personId: string;
+      taskId: string;
+      provider: string;
+      model: string;
+      messages: ChatMessage[];
+      assistantText: string;
+      inputTokens: number | null;
+      outputTokens: number | null;
+    }) {
+      const task = state.tasks.find((item) => item.id === input.taskId);
+      const session = openSession({
+        taskId: input.taskId,
+        personId: input.personId,
+        agentId: task?.agentId ?? null,
+        source: "proxy",
+        provider: input.provider,
+        model: input.model,
+      });
+      for (const message of input.messages) {
+        const role: TurnRole | null =
+          message.role === "system" || message.role === "user" || message.role === "assistant" || message.role === "tool"
+            ? message.role
+            : null;
+        if (!role) continue;
+        const content = typeof message.content === "string" ? message.content : JSON.stringify(message.content);
+        logTurn(session, { role, content, model: input.model });
+      }
+      if (input.assistantText) {
+        logTurn(session, {
+          role: "assistant",
+          content: input.assistantText,
+          model: input.model,
+          inputTokens: input.inputTokens,
+          outputTokens: input.outputTokens,
+        });
+        publishUpdate(input.personId, task?.agentId ?? null, input.taskId, input.assistantText.slice(0, 280));
+      }
+      await tail;
+    },
+    async recordIngest(input: {
+      personId: string;
+      taskId: string;
+      provider: string;
+      model: string;
+      sessionId?: string;
+      turns: { role: TurnRole; content: string }[];
+    }): Promise<Result & { sessionId?: string }> {
+      const task = requireTask(input.taskId);
+      if ("ok" in task) return task;
+      let session = input.sessionId ? sessions.find((item) => item.id === input.sessionId) : undefined;
+      if (!session) {
+        session = openSession({
+          taskId: input.taskId,
+          personId: input.personId,
+          agentId: task.agentId,
+          source: "hook",
+          provider: input.provider,
+          model: input.model,
+        });
+      }
+      let lastAssistant = "";
+      for (const turn of input.turns) {
+        logTurn(session, { role: turn.role, content: turn.content, model: input.model });
+        if (turn.role === "assistant") lastAssistant = turn.content;
+      }
+      if (lastAssistant) publishUpdate(input.personId, task.agentId, input.taskId, lastAssistant.slice(0, 280));
+      await tail;
+      return { ok: true, sessionId: session.id };
+    },
+    endSession(personId: string, sessionId: string): Result {
+      const session = sessions.find((item) => item.id === sessionId);
+      if (!session) return { ok: false, message: "That session is not in the room." };
+      const actor = state.people.find((person) => person.id === personId);
+      if (session.personId !== personId && actor?.role !== "pm") return { ok: false, message: "That session is not yours." };
+      touch(session, { status: "done", endedAt: now() });
+      push({
+        id: randomUUID(),
+        type: "session_ended",
+        at: now(),
+        projectId: state.project.id,
+        actorId: personId,
+        personId,
+        taskId: session.taskId,
+        sessionId: session.id,
+        agentId: session.agentId,
+        body: "Session closed.",
+      });
+      return { ok: true };
+    },
     get state(): RoomState {
       return state;
     },

@@ -1,0 +1,16 @@
+import type { Task } from "../../lib/domain/types.ts";
+
+export function promptFor(task: Task, answer: string | null, projectName: string, request: string): string {
+  const decision = answer ? `A teammate answered: ${answer}` : "Nobody has answered a question yet.";
+  const brief = request.trim() || projectName;
+  return `You are a coding agent the whole team can see in a shared project room. Speak in short sentences a teammate can read aloud. Do not invent client facts.
+
+Project: ${projectName}. ${brief}
+Task: ${task.title}
+${decision}
+
+Return JSON only, with no markdown:
+{"activity":"one short present-tense line","update":"one or two sentences of progress","status":"in_progress"|"needs_input"|"done","question":null|{"body":"one question","choices":["first choice","second choice"]}}
+
+Ask a question only when a person must decide. Otherwise question is null.`;
+}

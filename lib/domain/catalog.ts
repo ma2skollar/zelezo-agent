@@ -8,9 +8,9 @@ export const projectShell: Project = {
 };
 
 export const people: Person[] = [
-  { id: "lena", name: "Lena" },
-  { id: "tom", name: "Tom" },
-  { id: "sara", name: "Sara" },
+  { id: "lena", name: "Lena", role: "pm" },
+  { id: "tom", name: "Tom", role: "developer" },
+  { id: "sara", name: "Sara", role: "developer" },
 ];
 
 export const agents: Agent[] = [

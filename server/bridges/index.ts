@@ -1,15 +1,9 @@
-import { GrokBridge } from "./grok.ts";
-import { MockBridge } from "./mock.ts";
-import { liveSchedule } from "./schedule.ts";
-import type { AgentBridge, Schedule } from "./types.ts";
+import type { AgentBridge } from "./types.ts";
 
-export function createBridges(
-  env: { XAI_API_KEY?: string },
-  schedule: Schedule = liveSchedule,
-): Record<string, AgentBridge> {
-  return {
-    claude: new MockBridge("claude", schedule),
-    opencode: new MockBridge("opencode", schedule),
-    grok: env.XAI_API_KEY ? new GrokBridge("grok") : new MockBridge("grok", schedule),
-  };
+/**
+ * Demo agent bridges removed. Task assignment links Cursor `bc-…` agents from the live pull.
+ * Kept as an empty registry so room start() stays stable.
+ */
+export function createBridges(): Record<string, AgentBridge> {
+  return {};
 }

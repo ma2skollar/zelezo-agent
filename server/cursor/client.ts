@@ -1,0 +1,140 @@
+/**
+ * Cursor Cloud Agents API (public beta).
+ * Docs: https://cursor.com/docs/cloud-agent/api/endpoints
+ * Auth: Basic with API key as username (empty password), or Bearer.
+ */
+
+export type CursorAgentStatus = "ACTIVE" | "IDLE" | "ARCHIVED" | string;
+
+export type CursorRunStatus =
+  | "CREATING"
+  | "RUNNING"
+  | "WAITING_FOR_BACKGROUND_WORK"
+  | "FINISHED"
+  | "ERROR"
+  | "CANCELLED"
+  | "EXPIRED"
+  | string;
+
+export type CursorAgentListItem = {
+  id: string;
+  name: string;
+  status: CursorAgentStatus;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  latestRunId?: string | null;
+};
+
+export type CursorRun = {
+  id: string;
+  agentId: string;
+  status: CursorRunStatus;
+  createdAt: string;
+  updatedAt: string;
+  durationMs?: number;
+};
+
+export type LiveCursorAgent = {
+  id: string;
+  name: string;
+  status: CursorAgentStatus;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+  latestRunId: string | null;
+  runStatus: CursorRunStatus | null;
+  runUpdatedAt: string | null;
+  ownerId: string | null;
+};
+
+export type CursorClient = {
+  listAgents: (limit?: number) => Promise<CursorAgentListItem[]>;
+  getRun: (agentId: string, runId: string) => Promise<CursorRun | null>;
+};
+
+function authHeader(apiKey: string): string {
+  return `Basic ${Buffer.from(`${apiKey}:`, "utf8").toString("base64")}`;
+}
+
+export function createCursorClient(
+  apiKey: string,
+  fetchImpl: typeof fetch = fetch,
+  baseUrl = "https://api.cursor.com",
+): CursorClient {
+  async function request<T>(path: string): Promise<T> {
+    const response = await fetchImpl(`${baseUrl}${path}`, {
+      headers: {
+        authorization: authHeader(apiKey),
+        accept: "application/json",
+      },
+    });
+    if (!response.ok) {
+      const body = await response.text().catch(() => "");
+      throw new Error(`Cursor API ${response.status}: ${body.slice(0, 200) || response.statusText}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  return {
+    async listAgents(limit = 40) {
+      const data = await request<{ items: CursorAgentListItem[] }>(
+        `/v1/agents?limit=${Math.min(100, Math.max(1, limit))}&includeArchived=false`,
+      );
+      return data.items ?? [];
+    },
+    async getRun(agentId, runId) {
+      try {
+        return await request<CursorRun>(`/v1/agents/${encodeURIComponent(agentId)}/runs/${encodeURIComponent(runId)}`);
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+export async function pullLiveAgents(
+  client: CursorClient,
+  owners: Record<string, string>,
+  defaultOwnerId: string | null = null,
+): Promise<LiveCursorAgent[]> {
+  const items = await client.listAgents(40);
+  const live: LiveCursorAgent[] = [];
+  for (const item of items) {
+    if (item.status === "ARCHIVED") continue;
+    let runStatus: CursorRunStatus | null = null;
+    let runUpdatedAt: string | null = null;
+    const runId = item.latestRunId ?? null;
+    if (runId) {
+      const run = await client.getRun(item.id, runId);
+      if (run) {
+        runStatus = run.status;
+        runUpdatedAt = run.updatedAt;
+      }
+    }
+    live.push({
+      id: item.id,
+      name: item.name,
+      status: item.status,
+      url: item.url,
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
+      latestRunId: runId,
+      runStatus,
+      runUpdatedAt,
+      ownerId: owners[item.id] ?? defaultOwnerId,
+    });
+  }
+  return live;
+}
+
+/** Merge agents from several Cursor accounts; first owner wins on duplicate ids. */
+export function mergeLiveAgents(batches: LiveCursorAgent[][]): LiveCursorAgent[] {
+  const byId = new Map<string, LiveCursorAgent>();
+  for (const batch of batches) {
+    for (const agent of batch) {
+      if (!byId.has(agent.id)) byId.set(agent.id, agent);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}

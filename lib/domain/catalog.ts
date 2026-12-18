@@ -8,15 +8,23 @@ export const projectShell: Project = {
 };
 
 export const people: Person[] = [
-  { id: "lena", name: "Lena" },
-  { id: "tom", name: "Tom" },
-  { id: "sara", name: "Sara" },
+  { id: "lena", name: "Lena", role: "pm" },
+  { id: "tom", name: "Tom", role: "developer" },
+  { id: "sara", name: "Sara", role: "developer" },
 ];
 
-export const agents: Agent[] = [
-  { id: "grok", name: "Grok Build", ownerId: "lena", runtime: "grok" },
-  { id: "claude", name: "Claude Code", ownerId: "tom", runtime: "claude" },
-  { id: "opencode", name: "OpenCode", ownerId: "sara", runtime: "opencode" },
-];
+/** Demo catalog agents removed — live agents come only from Cursor (`bc-…`). */
+export const agents: Agent[] = [];
 
 export const seatIds = new Set(people.map((person) => person.id));
+
+export function roleLabel(role: Person["role"]): string {
+  switch (role) {
+    case "admin":
+      return "Admin";
+    case "pm":
+      return "Project manager";
+    case "developer":
+      return "Developer";
+  }
+}

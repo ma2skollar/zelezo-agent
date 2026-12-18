@@ -1,8 +1,8 @@
 # zelezo
 
-zelezo is a project room for a team and its coding agents. The client request, the tasks, and what each agent is doing sit in one place. People steer from the browser: add a task, assign a person and an agent, or answer a question. Nobody has to read a terminal.
+zelezo is a project room for a team and its **Grok Build** coding agents. The client request, the tasks, and live agent status from Cursor sit in one place. People steer from the browser: add a task, assign a person and a live Cursor agent, or answer a question. Nobody has to read a terminal.
 
-The demo is Hausverwaltung Lindenhof, a property manager that wants an email module. Lena, Tom, and Sara are the seats. Grok Build, Claude Code, and OpenCode are the agents.
+The demo board is Hausverwaltung Lindenhof (people and tasks only). Agents appear only after a developer connects their Cursor API key and the room pulls `bc-…` agents from Cursor—there are no seeded demo agents.
 
 ## Run
 
@@ -25,17 +25,15 @@ npm run build
 npm start  # production, after the build
 ```
 
-The room keeps its state in memory. Restarting the process restores the Lindenhof seed.
+The room keeps its state in memory. Restarting the process restores the Lindenhof seed (people and tasks; agents come back on the next Cursor sync).
 
 ## What you can do
 
-1. Sit as Lena, Tom, or Sara. That seat is this laptop.
-2. Read the client request, the four tasks, and the agent panel.
-3. Answer OpenCode. It asks Sara whether repair mail gets a reply draft or only goes to the caretaker. A quick reply or a sentence moves the task to in progress and the agent continues.
-4. Add a task and assign it to a person and an agent.
+1. Sit as Lena (PM), Tom, or Sara (developers). That seat is this laptop.
+2. As Sara or Tom, connect your own Cursor API key under **Live from Cursor**. The room polls your account and lists your `bc-…` agents.
+3. Read the client request and the four tasks. Assign a task to a person and a live Cursor agent from the pull.
+4. As PM, add a task and assign it to anyone. Developers can only assign themselves and their own live agents.
 5. Open the same URL on another laptop, pick another seat, and watch the board move.
-
-Claude Code keeps posting what it is doing on “Sort incoming tenant emails”. Grok Build’s mailbox task is already done. A new task assigned to Grok Build uses the real model when `XAI_API_KEY` is set, and the mock bridge when it is not.
 
 ## Event schema
 
@@ -53,27 +51,38 @@ Every change is an event. Tasks and questions are folded from the log; the log i
 
 Every event also has `id`, `type`, `at`, `projectId`, and `actorId`.
 
-Wire messages from a browser are `join`, `create_task`, `assign`, and `answer`. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
+Wire messages from a browser include `join`, `create_task`, `assign`, `answer`, `connect_cursor`, `disconnect_cursor`, and `claim_agent`. The server answers with `{ type: "snapshot", room }` or `{ type: "error", message }`.
 
 ## File map
 
 ```
 lib/domain/        types, seed, reduce, the wire protocol
-server/room.ts     in-memory project, presence, commands
+server/room.ts     in-memory project, presence, commands, Cursor sync
 server/realtime.ts WebSocket on /api/realtime and /realtime
 server/index.ts    Next.js plus the room, one port
+server/cursor/     Cloud Agents API client
 app/api/realtime  Vercel Fluid WebSocket for the deployed site
-server/bridges/    AgentBridge, the mock, and Grok
 app/project/       the project view
-components/project the board, agents, questions, presence
+components/project the board, live agents, questions, presence
 ```
 
 ## Where the next branch starts
 
-- A local agent process (Claude Code or OpenCode in headless or PTY mode) implements `AgentBridge` and registers in `server/bridges/index.ts`. It may only call `BridgeContext`: `recordUpdate`, `ask`, `setStatus`, `setActivity`.
+- P1: project Emails tab (multi-address inbox) and email → task.
+- P1: budget / token overview from Grok Build usage.
+- Wire richer Cursor Cloud / Grok Build run detail into the board.
 - A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
-- The React room does not learn about a specific agent. It renders the snapshot.
+- The React room does not invent agents. It renders the live Cursor pull in the snapshot.
 
-## Grok
+## Live Grok Build agents (per developer)
 
-`XAI_API_KEY` in `.env.local` connects Grok Build to `grok-4.7` through `@ai-sdk/xai`. The key is read on the server. The other two agents stay on the mock bridge, which emits the Lindenhof events without a model. Create a key in the [xAI console](https://console.x.ai).
+Sara and Tom each run agents in **their own** Cursor / Grok Build account. Zelezo does not use one shared key for everyone.
+
+**Mechanism**
+
+1. Each developer sits as themselves and **connects their own Cursor API key** in **Live from Cursor** (key stays on the server; never sent out in snapshots).
+2. The room polls `GET https://api.cursor.com/v1/agents` **once per connected key** and merges the results.
+3. Agents pulled with Sara’s key are owned by Sara (`bc-…` id); Tom’s by Tom. The whole team sees everyone’s live status; each person also has **My agents**.
+4. Optional: `CLOUD_AGENTS_API_KEY` as a shared/team key for agents that still need a manual claim/assign.
+
+Create keys under [Cursor Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations).

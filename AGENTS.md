@@ -22,8 +22,9 @@ This is the shared project room for a team and its coding agents. Read `node_mod
 
 - Prefer Server Components. Add `"use client"` only for the room, which owns the socket, the seat, and the forms.
 - The room state lives in the Node process (`server/room.ts`), not in React state. Locally that process is `server/index.ts`. On Vercel the Fluid route `app/api/realtime/route.ts` holds the same room for the sockets on that instance. Clients send `join`, `create_task`, `assign`, and `answer` to `/api/realtime`. Upstash or KV REST env vars, when present, publish the board across instances.
-- New agent behavior implements `AgentBridge` in `server/bridges/` and registers in `server/bridges/index.ts`. Do not import a bridge from a component.
-- Grok Build calls `@ai-sdk/xai` with `XAI_API_KEY` only inside `server/bridges/grok.ts`. Do not route model calls through the Vercel AI Gateway. Claude Code and OpenCode stay on `MockBridge` until a local process bridge exists.
+- There are no demo catalog agents. The Agents tab shows only `bc-…` agents from the Cursor Cloud Agents API.
+- Live Cursor agents: each developer connects their own API key via `connect_cursor` (stored only in server memory). `syncCursor` polls every key and merges `bc-…` agents with `ownerId` = that developer. Optional shared `CLOUD_AGENTS_API_KEY` for unclaimed/team agents. Never put keys in snapshots. Do not use env name `CURSOR_API_KEY` (reserved).
+- Roles: PM can create tasks and assign anyone; developers assign only themselves and their own live Cursor agent; PM or the asked person can answer agent questions.
 - Event types live in `lib/domain/types.ts`. Fold them in `lib/domain/reduce.ts`. Describe them in `lib/domain/describe.ts`.
 - Style with Tailwind CSS. Share small controls through `components/ui`.
 - Do not commit secrets. `.env.local` stays untracked. Document new variables in `.env.example`.

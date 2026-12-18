@@ -1,8 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import next from "next";
 import { handleApi } from "./api.ts";
-import { bootRoom } from "./boot.ts";
+import { currentSession } from "./auth/session.ts";
+import { appJwt } from "./auth/github.ts";
+import { readyRoom } from "./hub.ts";
+import { loadLocalEnv } from "./load-env.ts";
 import { attachRealtime } from "./realtime.ts";
+
+loadLocalEnv();
 
 function option(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -21,9 +26,16 @@ if (!Number.isInteger(port) || port < 1) {
 }
 
 const dev = process.env.NODE_ENV !== "production";
-const room = await bootRoom(process.env);
+const room = await readyRoom();
 if (!process.env.ZELEZO_SECRET_KEY) {
   console.warn("ZELEZO_SECRET_KEY is unset. Saved model keys will not reopen after a restart.");
+}
+if (process.env.GITHUB_APP_PRIVATE_KEY) {
+  try {
+    if (!appJwt()) console.warn("GITHUB_APP_PRIVATE_KEY is set, but GITHUB_APP_ID is missing or the key could not be read.");
+  } catch {
+    console.warn("GITHUB_APP_PRIVATE_KEY is set, but the PEM could not be read.");
+  }
 }
 
 let handleRequest: (req: IncomingMessage, res: ServerResponse) => Promise<void> = async (_req, res) => {
@@ -43,7 +55,13 @@ const server = createServer((req, res) => {
 
 const app = next({ dev, hostname, port, httpServer: server, turbopack: dev });
 const handle = app.getRequestHandler();
-attachRealtime(server, room);
+attachRealtime(server, room, {
+  open: async (request) => {
+    const session = await currentSession(request.headers.cookie ?? null);
+    if (!session || !room.snapshot().people.some((person) => person.id === session.personId)) return null;
+    return { personId: session.personId };
+  },
+});
 
 handleRequest = async (req, res) => {
   if (await handleApi(req, res, room)) return;
@@ -58,4 +76,4 @@ await new Promise<void>((resolve) => {
 const shownHost = hostname === "0.0.0.0" ? "localhost" : hostname;
 console.log(`zelezo room at http://${shownHost}:${port}`);
 console.log("Agents appear only after a developer connects a Cursor API key (Live from Cursor).");
-console.log(process.env.MONGODB_URI ? "Room storage is MongoDB." : "Room storage is in memory.");
+console.log(process.env.MONGODB_URI ? "Room storage is MongoDB." : "Room storage is in memory. The board starts empty.");

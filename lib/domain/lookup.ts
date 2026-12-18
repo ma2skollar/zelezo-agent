@@ -73,6 +73,10 @@ export function canCreateTasks(role: Person["role"] | undefined): boolean {
   return role === "admin" || role === "pm";
 }
 
+export function canManage(person: Person | undefined): boolean {
+  return person?.role === "admin" || person?.role === "pm";
+}
+
 export function canAssign(
   actor: Person | undefined,
   assigneeId: string,

@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 import { people, roleLabel, seatIds } from "@/lib/domain/catalog";
-import { canAnswerQuestion, canCreateTasks } from "@/lib/domain/lookup";
+import { canAnswerQuestion, canCreateTasks, canManage } from "@/lib/domain/lookup";
 import { ActivityFeed } from "./ActivityFeed";
+import { BudgetPanel } from "./BudgetPanel";
 import { ConnectCursorKey } from "./ConnectCursorKey";
+import { EmailInbox } from "./EmailInbox";
 import { LiveCursorAgents } from "./LiveCursorAgents";
 import { PresenceBar } from "./PresenceBar";
 import { QuestionList } from "./QuestionList";
@@ -18,6 +20,8 @@ import { cn } from "@/lib/utils";
 const SEAT_KEY = "zelezo-seat";
 const tabs = [
   { id: "tasks", label: "Tasks" },
+  { id: "emails", label: "Emails" },
+  { id: "budget", label: "Budget" },
   { id: "logs", label: "Logs" },
   { id: "agents", label: "Agents" },
   { id: "activity", label: "Activity" },
@@ -58,6 +62,7 @@ export function ProjectRoom() {
   const canAct = Boolean(seat && connected && snapshot);
   const seated = snapshot?.people.find((person) => person.id === seat);
   const canAddTasks = Boolean(canAct && canCreateTasks(seated?.role));
+  const canManageMail = Boolean(canAct && canManage(seated));
 
   return (
     <div className="min-h-dvh overflow-x-clip">
@@ -171,6 +176,14 @@ export function ProjectRoom() {
                   onAnswer={(questionId, text) => send({ type: "answer", questionId, text })}
                   canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
+                <EmailInbox
+                  room={snapshot}
+                  canManage={canManageMail}
+                  onCreate={(emailId) => send({ type: "create_from_email", emailId })}
+                  onLink={(emailId, taskId) => send({ type: "link_email", emailId, taskId })}
+                  onTriage={(emailId, triage) => send({ type: "triage_email", emailId, triage })}
+                />
+                <BudgetPanel room={snapshot} person={seated} />
                 <ActivityFeed room={snapshot} />
                 <SetupPanel
                   seat={seat}
@@ -207,6 +220,16 @@ export function ProjectRoom() {
                   canAnswer={(questionPersonId) => Boolean(canAct && canAnswerQuestion(seated, questionPersonId))}
                 />
               ) : null}
+              {tab === "emails" ? (
+                <EmailInbox
+                  room={snapshot}
+                  canManage={canManageMail}
+                  onCreate={(emailId) => send({ type: "create_from_email", emailId })}
+                  onLink={(emailId, taskId) => send({ type: "link_email", emailId, taskId })}
+                  onTriage={(emailId, triage) => send({ type: "triage_email", emailId, triage })}
+                />
+              ) : null}
+              {tab === "budget" ? <BudgetPanel room={snapshot} person={seated} /> : null}
               {tab === "logs" ? <TranscriptPanel room={snapshot} seat={seat} /> : null}
               {tab === "agents" ? (
                 <LiveCursorAgents

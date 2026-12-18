@@ -76,10 +76,14 @@ app/project/       the project view
 components/project the board, live agents, questions, presence
 ```
 
+## P1 (Emails + Budget)
+
+- **Emails** tab: multi-address project inbox, filters, create/link/triage from a thread.
+- **Budget** tab: project and per-developer token spend vs limits. Spend comes only from live model turns (starts at zero).
+- **Activity** is live only — no seeded event history. Agents stay live Cursor pulls only.
+
 ## Where the next branch starts
 
-- P1: project Emails tab (multi-address inbox) and email → task.
-- P1: budget / token overview from Grok Build usage.
 - Wire richer Cursor Cloud / Grok Build run detail into the board.
 - A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
 - The React room does not invent agents. It renders the live Cursor pull in the snapshot.

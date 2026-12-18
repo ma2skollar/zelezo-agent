@@ -96,6 +96,7 @@ export function createCursorClient(
 export async function pullLiveAgents(
   client: CursorClient,
   owners: Record<string, string>,
+  defaultOwnerId: string | null = null,
 ): Promise<LiveCursorAgent[]> {
   const items = await client.listAgents(40);
   const live: LiveCursorAgent[] = [];
@@ -121,8 +122,19 @@ export async function pullLiveAgents(
       latestRunId: runId,
       runStatus,
       runUpdatedAt,
-      ownerId: owners[item.id] ?? null,
+      ownerId: owners[item.id] ?? defaultOwnerId,
     });
   }
   return live;
+}
+
+/** Merge agents from several Cursor accounts; first owner wins on duplicate ids. */
+export function mergeLiveAgents(batches: LiveCursorAgent[][]): LiveCursorAgent[] {
+  const byId = new Map<string, LiveCursorAgent>();
+  for (const batch of batches) {
+    for (const agent of batch) {
+      if (!byId.has(agent.id)) byId.set(agent.id, agent);
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

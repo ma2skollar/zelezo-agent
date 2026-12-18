@@ -26,6 +26,13 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     cursorAgentId: z.string().trim().min(1).max(80),
     ownerId: z.string().trim().min(1).max(40).nullable(),
   }),
+  z.object({
+    type: z.literal("connect_cursor"),
+    apiKey: z.string().trim().min(8).max(200),
+  }),
+  z.object({
+    type: z.literal("disconnect_cursor"),
+  }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

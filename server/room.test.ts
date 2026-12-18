@@ -114,49 +114,68 @@ test("a developer cannot create tasks or assign someone else's agent", () => {
   assert.equal(own.ok, true);
 });
 
-test("Sara can claim a live Cursor agent for herself", async () => {
+test("Sara and Tom connect their own Cursor keys and the room merges agents", async () => {
   const clock = createManualSchedule();
-  const client = {
-    async listAgents() {
-      return [
-        {
-          id: "bc-sara-1",
-          name: "Reply drafts",
-          status: "ACTIVE",
-          url: "https://cursor.com/agents/bc-sara-1",
-          createdAt: "2026-12-18T12:00:00.000Z",
-          updatedAt: "2026-12-18T12:05:00.000Z",
-          latestRunId: "run-1",
-        },
-      ];
-    },
-    async getRun() {
-      return {
-        id: "run-1",
-        agentId: "bc-sara-1",
-        status: "RUNNING",
-        createdAt: "2026-12-18T12:04:00.000Z",
-        updatedAt: "2026-12-18T12:05:00.000Z",
-      };
-    },
-  };
   const room = createRoom({
     autostart: false,
     schedule: clock.schedule,
     env: {},
-    cursorClient: client,
+    cursorClient: null,
     cursorPollMs: 60_000,
   });
-  await room.syncCursor();
-  assert.equal(room.snapshot().cursorSync.configured, true);
-  assert.equal(room.snapshot().liveAgents[0]?.id, "bc-sara-1");
 
-  room.handle("sara-laptop", { type: "join", personId: "sara" });
-  const claimed = room.handle("sara-laptop", {
-    type: "claim_agent",
-    cursorAgentId: "bc-sara-1",
-    ownerId: "sara",
-  });
-  assert.equal(claimed.ok, true);
-  assert.equal(room.snapshot().liveAgents[0]?.ownerId, "sara");
+  const byKey: Record<string, Array<{ id: string; name: string; status: string; url: string; createdAt: string; updatedAt: string; latestRunId: null }>> = {
+    "sara-key": [
+      {
+        id: "bc-sara-1",
+        name: "Sara reply drafts",
+        status: "ACTIVE",
+        url: "https://cursor.com/agents/bc-sara-1",
+        createdAt: "2026-12-18T12:00:00.000Z",
+        updatedAt: "2026-12-18T12:05:00.000Z",
+        latestRunId: null,
+      },
+    ],
+    "tom-key": [
+      {
+        id: "bc-tom-1",
+        name: "Tom sort mail",
+        status: "IDLE",
+        url: "https://cursor.com/agents/bc-tom-1",
+        createdAt: "2026-12-18T11:00:00.000Z",
+        updatedAt: "2026-12-18T11:30:00.000Z",
+        latestRunId: null,
+      },
+    ],
+  };
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = init?.headers as { authorization?: string } | undefined;
+    const header = String(headers?.authorization ?? "");
+    const decoded = Buffer.from(header.replace(/^Basic\s+/i, ""), "base64").toString("utf8");
+    const key = decoded.split(":")[0] ?? "";
+    if (String(_input).includes("/v1/agents?") && !String(_input).includes("/runs/")) {
+      return new Response(JSON.stringify({ items: byKey[key] ?? [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+
+  try {
+    room.handle("sara-laptop", { type: "join", personId: "sara" });
+    room.handle("tom-laptop", { type: "join", personId: "tom" });
+    assert.equal(room.handle("sara-laptop", { type: "connect_cursor", apiKey: "sara-key" }).ok, true);
+    assert.equal(room.handle("tom-laptop", { type: "connect_cursor", apiKey: "tom-key" }).ok, true);
+    await room.syncCursor();
+    const snap = room.snapshot();
+    assert.deepEqual(snap.cursorSync.connectedPersonIds.sort(), ["sara", "tom"]);
+    assert.equal(snap.liveAgents.length, 2);
+    assert.equal(snap.liveAgents.find((agent) => agent.id === "bc-sara-1")?.ownerId, "sara");
+    assert.equal(snap.liveAgents.find((agent) => agent.id === "bc-tom-1")?.ownerId, "tom");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

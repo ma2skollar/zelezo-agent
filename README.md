@@ -76,11 +76,18 @@ components/project the board, agents, questions, presence
 - A new event type is added in `lib/domain/types.ts`, folded in `reduce.ts`, and described in `describe.ts`.
 - The React room does not learn about a specific agent. It renders the snapshot.
 
-## Live Grok Build agents (Cursor Cloud Agents API)
+## Live Grok Build agents (per developer)
 
-Set `CLOUD_AGENTS_API_KEY` in `.env.local` to a Cursor user API key ([Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations)). The room polls `GET https://api.cursor.com/v1/agents` every few seconds and shows live `bc-…` agents under **Live from Cursor**.
+Sara and Tom each run agents in **their own** Cursor / Grok Build account. Zelezo does not use one shared key for everyone.
 
-As Sara (or any developer): sit as yourself → claim an unclaimed agent → it appears under **My agents** with live status and a deep link into Grok Build. The PM can assign agents to any developer.
+**Mechanism**
+
+1. Each developer sits as themselves and **connects their own Cursor API key** in **Live from Cursor** (key stays on the server; never sent out in snapshots).
+2. The room polls `GET https://api.cursor.com/v1/agents` **once per connected key** and merges the results.
+3. Agents pulled with Sara’s key are owned by Sara (`bc-…` id); Tom’s by Tom. The whole team sees everyone’s live status; each person also has **My agents**.
+4. Optional: `CLOUD_AGENTS_API_KEY` as a shared/team key for agents that still need a manual claim/assign.
+
+Create keys under [Cursor Dashboard → API Keys](https://cursor.com/dashboard?tab=integrations).
 
 ## Grok model (optional)
 

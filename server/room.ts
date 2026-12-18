@@ -7,7 +7,7 @@ import type { LiveCursorAgent, RoomEvent, RoomState, Snapshot, TaskStatus } from
 import { createBridges } from "./bridges/index.ts";
 import { liveSchedule } from "./bridges/schedule.ts";
 import type { AgentBridge, BridgeContext, Schedule } from "./bridges/types.ts";
-import { createCursorClient, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
+import { createCursorClient, mergeLiveAgents, pullLiveAgents, type CursorClient } from "./cursor/client.ts";
 
 export type BoardRecord = {
   revision: number;
@@ -35,13 +35,16 @@ export function createRoom(options: RoomOptions = {}) {
     options.bridges ??
     createBridges({ XAI_API_KEY: options.env?.XAI_API_KEY ?? process.env.XAI_API_KEY }, schedule);
   const now = options.now ?? (() => new Date().toISOString());
-  const apiKey = options.env?.CLOUD_AGENTS_API_KEY ?? process.env.CLOUD_AGENTS_API_KEY;
-  const cursorClient =
+  const sharedApiKey = options.env?.CLOUD_AGENTS_API_KEY ?? process.env.CLOUD_AGENTS_API_KEY;
+  /** Optional shared/team key (agents stay unclaimed until PM assigns). Injected client is treated as shared. */
+  const sharedCursorClient: CursorClient | null =
     options.cursorClient === undefined
-      ? apiKey
-        ? createCursorClient(apiKey)
+      ? sharedApiKey
+        ? createCursorClient(sharedApiKey)
         : null
       : options.cursorClient;
+  /** Per-developer Cursor API keys — never included in snapshots or board sync. */
+  const personCursorKeys = new Map<string, string>();
   let state = initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
@@ -54,6 +57,10 @@ export function createRoom(options: RoomOptions = {}) {
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
   let started = false;
+
+  function hasCursorSources(): boolean {
+    return Boolean(sharedCursorClient) || personCursorKeys.size > 0;
+  }
 
   function snapshot(): Snapshot {
     const online = new Set(seats.values());
@@ -70,7 +77,8 @@ export function createRoom(options: RoomOptions = {}) {
         ownerId: cursorOwners[agent.id] ?? agent.ownerId,
       })),
       cursorSync: {
-        configured: Boolean(cursorClient),
+        configured: hasCursorSources(),
+        connectedPersonIds: [...personCursorKeys.keys()],
         lastError: cursorLastError,
         lastSyncedAt: cursorLastSyncedAt,
       },
@@ -264,8 +272,11 @@ export function createRoom(options: RoomOptions = {}) {
     const actor = state.people.find((person) => person.id === actorId);
     if (!actor) return { ok: false, message: "Unknown seat." };
     const live = liveAgents.find((agent) => agent.id === cursorAgentId);
-    if (!live && cursorClient) {
+    if (!live && hasCursorSources()) {
       return { ok: false, message: "That Cursor agent is not in the live list yet. Wait for the next sync." };
+    }
+    if (!live && !hasCursorSources()) {
+      return { ok: false, message: "Connect a Cursor API key first." };
     }
     if (ownerId === null) {
       if (actor.role === "developer" && cursorOwners[cursorAgentId] !== actor.id) {
@@ -292,6 +303,26 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function connectCursor(actorId: string, apiKey: string): Result {
+    if (!state.people.some((person) => person.id === actorId)) {
+      return { ok: false, message: "Unknown seat." };
+    }
+    personCursorKeys.set(actorId, apiKey);
+    emit();
+    startCursorPoll();
+    void syncCursor();
+    return { ok: true };
+  }
+
+  function disconnectCursor(actorId: string): Result {
+    if (!personCursorKeys.delete(actorId)) {
+      return { ok: false, message: "No Cursor key connected for this seat." };
+    }
+    emit();
+    void syncCursor();
+    return { ok: true };
+  }
+
   function handle(socketId: string, message: ClientMessage): Result {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
@@ -305,6 +336,10 @@ export function createRoom(options: RoomOptions = {}) {
         return answer(actor, message.questionId, message.text);
       case "claim_agent":
         return claimAgent(actor, message.cursorAgentId, message.ownerId);
+      case "connect_cursor":
+        return connectCursor(actor, message.apiKey);
+      case "disconnect_cursor":
+        return disconnectCursor(actor);
       default: {
         const unreachable: never = message;
         return unreachable;
@@ -313,20 +348,38 @@ export function createRoom(options: RoomOptions = {}) {
   }
 
   async function syncCursor(): Promise<void> {
-    if (!cursorClient) return;
-    try {
-      liveAgents = await pullLiveAgents(cursorClient, cursorOwners);
+    if (!hasCursorSources()) {
+      liveAgents = [];
       cursorLastError = null;
-      cursorLastSyncedAt = now();
       emit();
-    } catch (error) {
-      cursorLastError = error instanceof Error ? error.message : "Cursor sync failed.";
-      emit();
+      return;
     }
+    const batches: LiveCursorAgent[][] = [];
+    const errors: string[] = [];
+    for (const [personId, key] of personCursorKeys) {
+      try {
+        const client = createCursorClient(key);
+        batches.push(await pullLiveAgents(client, cursorOwners, personId));
+      } catch (error) {
+        const who = state.people.find((person) => person.id === personId)?.name ?? personId;
+        errors.push(`${who}: ${error instanceof Error ? error.message : "sync failed"}`);
+      }
+    }
+    if (sharedCursorClient) {
+      try {
+        batches.push(await pullLiveAgents(sharedCursorClient, cursorOwners, null));
+      } catch (error) {
+        errors.push(`shared: ${error instanceof Error ? error.message : "sync failed"}`);
+      }
+    }
+    liveAgents = mergeLiveAgents(batches);
+    cursorLastError = errors.length > 0 ? errors.join(" · ") : null;
+    cursorLastSyncedAt = now();
+    emit();
   }
 
   function startCursorPoll(): void {
-    if (!cursorClient || cursorPollTimer) return;
+    if (cursorPollTimer || !hasCursorSources()) return;
     const ms = options.cursorPollMs ?? 8_000;
     void syncCursor();
     cursorPollTimer = setInterval(() => {

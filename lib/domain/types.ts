@@ -102,10 +102,13 @@ export type LiveCursorAgent = {
 export type Snapshot = RoomState & {
   activity: Record<string, string>;
   presence: Presence[];
-  /** Live pull from Cursor Cloud Agents API when CLOUD_AGENTS_API_KEY is set. */
+  /** Aggregated live pull from each developer's connected Cursor API key (and optional shared key). */
   liveAgents: LiveCursorAgent[];
   cursorSync: {
+    /** True if any developer key or shared CLOUD_AGENTS_API_KEY is connected. */
     configured: boolean;
+    /** personIds who have connected their own Cursor API key (keys never leave the server). */
+    connectedPersonIds: string[];
     lastError: string | null;
     lastSyncedAt: string | null;
   };

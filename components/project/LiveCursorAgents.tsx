@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { roleLabel } from "@/lib/domain/catalog";
 import { personName } from "@/lib/domain/lookup";
@@ -32,32 +33,90 @@ export function LiveCursorAgents({
   seated,
   canAct,
   onClaim,
+  onConnect,
+  onDisconnect,
 }: {
   room: Snapshot;
   seat: string | null;
   seated: Person | undefined;
   canAct: boolean;
   onClaim: (cursorAgentId: string, ownerId: string | null) => void;
+  onConnect: (apiKey: string) => void;
+  onDisconnect: () => void;
 }) {
+  const [apiKey, setApiKey] = useState("");
+  const connected = Boolean(seat && room.cursorSync.connectedPersonIds.includes(seat));
   const mine = room.liveAgents.filter((agent) => agent.ownerId === seat);
   const unclaimed = room.liveAgents.filter((agent) => !agent.ownerId);
   const others = room.liveAgents.filter((agent) => agent.ownerId && agent.ownerId !== seat);
   const showAll = seated?.role === "pm" || seated?.role === "admin";
+  const connectedNames = room.cursorSync.connectedPersonIds
+    .map((id) => personName(room.people, id))
+    .join(", ");
 
   return (
     <section aria-label="Live Grok Build agents" className="min-w-0">
       <h2 className="font-display text-3xl">Live from Cursor</h2>
       <p className="mt-1 text-sm text-muted">
-        Pulled from the Cloud Agents API. Identified by <span className="font-mono text-xs">bc-…</span> ids. Claim an
-        agent to attach it to a developer.
+        Sara and Tom each connect <span className="font-medium">their own</span> Cursor API key. The room polls every
+        account and merges agents (identified by <span className="font-mono text-xs">bc-…</span>). Keys stay on the
+        server and are never broadcast.
       </p>
-      {!room.cursorSync.configured ? (
-        <p className="mt-3 rounded-2xl border border-line bg-paper px-4 py-3 text-sm leading-6 text-muted">
-          Set <span className="font-mono text-xs">CLOUD_AGENTS_API_KEY</span> (Cursor Dashboard → API Keys) to pull your
-          real Grok Build agents. Until then this list stays empty.
-        </p>
-      ) : null}
-      {room.cursorSync.configured && room.cursorSync.lastError ? (
+
+      <div className="mt-3 rounded-2xl border border-line bg-paper px-4 py-3">
+        {!seat ? (
+          <p className="text-sm text-muted">Pick a seat to connect your Grok Build / Cursor API key.</p>
+        ) : connected ? (
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm">
+              {seated?.name}’s Cursor key is connected. Your agents appear under <span className="font-medium">My agents</span>.
+            </p>
+            <Button type="button" size="sm" variant="secondary" disabled={!canAct} onClick={onDisconnect}>
+              Disconnect my key
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="flex flex-col gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const next = apiKey.trim();
+              if (!next || !canAct) return;
+              onConnect(next);
+              setApiKey("");
+            }}
+          >
+            <label className="text-sm font-medium" htmlFor="cursor-api-key">
+              Connect {seated?.name ?? "this seat"}’s Cursor API key
+            </label>
+            <p className="text-xs text-muted">
+              Cursor Dashboard → API Keys. Use the key from the account where this developer starts Grok Build agents.
+            </p>
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
+              <input
+                id="cursor-api-key"
+                type="password"
+                autoComplete="off"
+                value={apiKey}
+                maxLength={200}
+                placeholder="Cursor API key"
+                onChange={(event) => setApiKey(event.target.value)}
+                className="h-10 min-w-0 flex-1 rounded-full border border-line bg-card px-4 text-sm"
+              />
+              <Button type="submit" size="sm" disabled={!canAct || apiKey.trim().length < 8}>
+                Connect
+              </Button>
+            </div>
+          </form>
+        )}
+        {room.cursorSync.connectedPersonIds.length > 0 ? (
+          <p className="mt-2 text-xs text-muted">Keys connected for: {connectedNames}</p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">No developer keys connected yet. Optional shared team key: CLOUD_AGENTS_API_KEY.</p>
+        )}
+      </div>
+
+      {room.cursorSync.lastError ? (
         <p role="alert" className="mt-3 text-sm text-copper-deep">
           Cursor sync: {room.cursorSync.lastError}
         </p>
@@ -68,7 +127,7 @@ export function LiveCursorAgents({
 
       <AgentGroup
         title={seat ? "My agents" : "Claimed agents"}
-        empty="No Cursor agents claimed for this seat yet."
+        empty="No agents for this seat yet. Connect your Cursor key, or wait for a sync."
         agents={mine}
         room={room}
         seated={seated}
@@ -76,18 +135,18 @@ export function LiveCursorAgents({
         onClaim={onClaim}
       />
       <AgentGroup
-        title="Unclaimed"
-        empty="No unclaimed Cursor agents in the live pull."
+        title="Unclaimed (shared key)"
+        empty="No unclaimed agents from a shared team key."
         agents={unclaimed}
         room={room}
         seated={seated}
         canAct={canAct}
         onClaim={onClaim}
       />
-      {showAll ? (
+      {showAll || others.length > 0 ? (
         <AgentGroup
           title="Other developers"
-          empty="Nobody else has claimed an agent."
+          empty="Other teammates have not connected keys or claimed agents yet."
           agents={others}
           room={room}
           seated={seated}

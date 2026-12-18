@@ -158,6 +158,8 @@ export function ProjectRoom() {
                   seated={seated}
                   canAct={canAct}
                   onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                  onConnect={(apiKey) => send({ type: "connect_cursor", apiKey })}
+                  onDisconnect={() => send({ type: "disconnect_cursor" })}
                 />
                 <ActivityFeed room={snapshot} />
               </div>
@@ -182,6 +184,8 @@ export function ProjectRoom() {
                   seated={seated}
                   canAct={canAct}
                   onClaim={(cursorAgentId, ownerId) => send({ type: "claim_agent", cursorAgentId, ownerId })}
+                  onConnect={(apiKey) => send({ type: "connect_cursor", apiKey })}
+                  onDisconnect={() => send({ type: "disconnect_cursor" })}
                 />
               ) : null}
               {tab === "activity" ? <ActivityFeed room={snapshot} /> : null}

@@ -23,6 +23,12 @@ test("seats are presence, and an answer lets OpenCode continue", () => {
   assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, true);
   room.leave("sara-phone");
   assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, false);
+  room.handle("lena-laptop", { type: "join", personId: "lena" });
+  room.handle("lena-laptop", { type: "join", personId: "sara" });
+  assert.equal(room.snapshot().presence.find((person) => person.personId === "lena")?.online, false);
+  assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, true);
+  room.leave("lena-laptop");
+  assert.equal(room.snapshot().presence.find((person) => person.personId === "sara")?.online, false);
 
   const blocked = room.handle("tom-laptop", {
     type: "answer",

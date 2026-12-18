@@ -27,6 +27,13 @@ import type { ChatMessage } from "./llm-proxy.ts";
 import { hashToken, mintRawToken, openSecret, resolveSecret, sealSecret } from "./secrets.ts";
 import { createMemoryStore, type RoomStore, type StoredCredential, type StoredToken } from "./store.ts";
 
+export type BoardRecord = {
+  revision: number;
+  state: RoomState;
+  activity: Record<string, string>;
+  seen: Record<string, number>;
+};
+
 type Result = { ok: true } | { ok: false; message: string };
 
 type RoomOptions = {
@@ -93,8 +100,10 @@ export function createRoom(options: RoomOptions = {}) {
   let state = options.replay?.length ? options.replay.reduce(reduce, emptyRoom()) : initialRoom();
   const activity = activityFrom(state);
   const seats = new Map<string, string>();
+  const remoteSeen: Record<string, number> = {};
   const listeners = new Set<(snapshot: Snapshot) => void>();
   let depth = 0;
+  let started = false;
   let tail = Promise.resolve();
   const sessions: AgentSession[] = (options.sessions ?? []).map((session) => ({ ...session }));
   const credentials = new Map<string, StoredCredential & { apiKey: string }>();
@@ -118,6 +127,10 @@ export function createRoom(options: RoomOptions = {}) {
 
   function snapshot(): Snapshot {
     const online = new Set(seats.values());
+    const nowMs = Date.now();
+    for (const [personId, seenAt] of Object.entries(remoteSeen)) {
+      if (nowMs - seenAt < 20_000) online.add(personId);
+    }
     return {
       ...state,
       activity: { ...activity },
@@ -170,7 +183,7 @@ export function createRoom(options: RoomOptions = {}) {
     });
   }
 
-  function touch(session: AgentSession, patch: Partial<AgentSession>): void {
+  function touchSession(session: AgentSession, patch: Partial<AgentSession>): void {
     Object.assign(session, patch, { lastActivityAt: now() });
     const copy = { ...session };
     persist(() => store.saveSession(copy));
@@ -221,7 +234,7 @@ export function createRoom(options: RoomOptions = {}) {
     session: AgentSession,
     input: { role: TurnRole; content: string; model?: string | null; inputTokens?: number | null; outputTokens?: number | null },
   ): void {
-    touch(session, {});
+    touchSession(session, {});
     persist(() =>
       store
         .appendTurn({
@@ -280,7 +293,7 @@ export function createRoom(options: RoomOptions = {}) {
       sessionId: input.sessionId ?? undefined,
     });
     const session = input.sessionId ? sessions.find((item) => item.id === input.sessionId) : undefined;
-    if (session) touch(session, { status: "waiting_input" });
+    if (session) touchSession(session, { status: "waiting_input" });
     persist(() =>
       store.saveQuestion({
         id,
@@ -351,13 +364,18 @@ export function createRoom(options: RoomOptions = {}) {
     if (!state.people.some((person) => person.id === personId)) {
       return { ok: false, message: "That seat is not on this project." };
     }
+    const previous = seats.get(socketId);
     seats.set(socketId, personId);
+    remoteSeen[personId] = Date.now();
+    if (previous && previous !== personId && ![...seats.values()].includes(previous)) delete remoteSeen[previous];
     emit();
     return { ok: true };
   }
 
   function leave(socketId: string): void {
+    const personId = seats.get(socketId);
     if (!seats.delete(socketId)) return;
+    if (personId && ![...seats.values()].includes(personId)) delete remoteSeen[personId];
     emit();
   }
 
@@ -427,7 +445,7 @@ export function createRoom(options: RoomOptions = {}) {
     const credential = credentialFor(session);
     if (!credential) {
       publishUpdate(session.personId, session.agentId, task.id, "No model key is saved for this session.");
-      touch(session, { status: "error", endedAt: now() });
+      touchSession(session, { status: "error", endedAt: now() });
       return;
     }
     const prompt = promptFor(task, answer, state.project.client, state.project.request);
@@ -464,12 +482,12 @@ export function createRoom(options: RoomOptions = {}) {
         return;
       }
       ctx.setStatus(task.id, report.status, `model:${session.provider}`, report.update);
-      if (report.status === "done") touch(session, { status: "done", endedAt: now() });
-      else touch(session, { status: "running" });
+      if (report.status === "done") touchSession(session, { status: "done", endedAt: now() });
+      else touchSession(session, { status: "running" });
     } catch (error) {
       console.error("In-app model failed", error instanceof Error ? error.message : "unknown");
       publishUpdate(session.personId, session.agentId, task.id, "The model could not be reached. The task stays in progress.");
-      touch(session, { status: "error" });
+      touchSession(session, { status: "error" });
     }
   }
 
@@ -515,7 +533,7 @@ export function createRoom(options: RoomOptions = {}) {
       const session = question.sessionId ? sessions.find((item) => item.id === question.sessionId) : undefined;
       if (session?.source === "in_app") {
         const task = state.tasks.find((item) => item.id === question.taskId);
-        touch(session, { status: "running" });
+        touchSession(session, { status: "running" });
         ctx.setStatus(question.taskId, "in_progress", session.personId, "Continuing from the answer.");
         if (task) void runInApp(session, task, clean);
         return;
@@ -704,9 +722,43 @@ export function createRoom(options: RoomOptions = {}) {
     return task;
   }
 
-  if (options.autostart !== false) {
+  function start(): void {
+    if (started) return;
+    started = true;
     for (const bridge of Object.values(bridges)) bridge.start(ctx);
   }
+
+  function boardRecord(revision: number): BoardRecord {
+    const nowMs = Date.now();
+    for (const personId of seats.values()) remoteSeen[personId] = nowMs;
+    for (const [personId, seenAt] of Object.entries(remoteSeen)) {
+      if (nowMs - seenAt >= 20_000) delete remoteSeen[personId];
+    }
+    return {
+      revision,
+      state: structuredClone(state),
+      activity: { ...activity },
+      seen: { ...remoteSeen },
+    };
+  }
+
+  function replaceBoard(nextState: RoomState, nextActivity: Record<string, string>, seen: Record<string, number>): void {
+    state = structuredClone(nextState);
+    for (const key of Object.keys(activity)) delete activity[key];
+    Object.assign(activity, nextActivity);
+    for (const key of Object.keys(remoteSeen)) delete remoteSeen[key];
+    Object.assign(remoteSeen, seen);
+    emit();
+  }
+
+  function touch(): void {
+    if (seats.size === 0) return;
+    const nowMs = Date.now();
+    for (const personId of seats.values()) remoteSeen[personId] = nowMs;
+    emit();
+  }
+
+  if (options.autostart !== false) start();
 
   return {
     snapshot,
@@ -716,6 +768,13 @@ export function createRoom(options: RoomOptions = {}) {
     },
     handle,
     leave,
+    start,
+    boardRecord,
+    replaceBoard,
+    touch,
+    hasSeat() {
+      return seats.size > 0;
+    },
     flushed: () => tail,
     saveCredential,
     revokeCredential,
@@ -870,7 +929,7 @@ export function createRoom(options: RoomOptions = {}) {
       if (!session) return { ok: false, message: "That session is not in the room." };
       const actor = state.people.find((person) => person.id === personId);
       if (session.personId !== personId && actor?.role !== "pm") return { ok: false, message: "That session is not yours." };
-      touch(session, { status: "done", endedAt: now() });
+      touchSession(session, { status: "done", endedAt: now() });
       push({
         id: randomUUID(),
         type: "session_ended",

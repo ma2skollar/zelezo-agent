@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 import test from "node:test";
 import { WebSocket } from "ws";
+import { upgradeWebSocket } from "@vercel/functions";
 import type { ServerMessage } from "../lib/domain/protocol.ts";
 import type { Snapshot } from "../lib/domain/types.ts";
 import { attachRealtime } from "./realtime.ts";
+import { bindRoomSocket } from "./socket.ts";
 import { createRoom } from "./room.ts";
+
+const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 
 function waitFor(socket: WebSocket, predicate: (room: Snapshot) => boolean) {
   return new Promise<Snapshot>((resolve, reject) => {
@@ -23,9 +28,9 @@ function waitFor(socket: WebSocket, predicate: (room: Snapshot) => boolean) {
   });
 }
 
-function openSocket(port: number) {
+function openSocket(port: number, path: string) {
   return new Promise<WebSocket>((resolve, reject) => {
-    const socket = new WebSocket(`ws://127.0.0.1:${port}/realtime`);
+    const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
   });
@@ -37,8 +42,8 @@ test("two laptops see the same task and the same answer", async () => {
   const realtime = attachRealtime(server, room);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const lena = await openSocket(port);
-  const tom = await openSocket(port);
+  const lena = await openSocket(port, "/api/realtime");
+  const tom = await openSocket(port, "/realtime");
 
   try {
     const lenaJoined = waitFor(lena, (snapshot) => snapshot.presence.some((person) => person.personId === "lena" && person.online));
@@ -67,6 +72,65 @@ test("two laptops see the same task and the same answer", async () => {
     lena.close();
     tom.close();
     await realtime.close();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test("Next closing a matched upgrade does not drop the room", async () => {
+  const room = createRoom({ autostart: false, env: {} });
+  const server = createServer();
+  const realtime = attachRealtime(server, room);
+  server.on("upgrade", (request, socket) => {
+    if ((request.url || "/").split("?")[0] !== "/api/realtime") return;
+    socket.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const sara = await openSocket(port, "/api/realtime");
+
+  try {
+    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    await joined;
+    assert.equal(sara.readyState, WebSocket.OPEN);
+  } finally {
+    sara.close();
+    await realtime.close();
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
+test("the Vercel upgrade hands the same room protocol to the browser", async () => {
+  const room = createRoom({ autostart: false, env: {} });
+  const server = createServer();
+  const previous = (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT];
+  server.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
+    (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT] = {
+      get: () => ({ upgradeWebSocket: () => ({ req: request, socket, head }) }),
+    };
+    void upgradeWebSocket((ws) => {
+      bindRoomSocket(room, ws);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  const sara = await openSocket(port, "/api/realtime");
+
+  try {
+    const joined = waitFor(sara, (snapshot) => snapshot.presence.some((person) => person.personId === "sara" && person.online));
+    sara.send(JSON.stringify({ type: "join", personId: "sara" }));
+    await joined;
+    const answered = waitFor(
+      sara,
+      (snapshot) => snapshot.questions.some((question) => question.id === "q-repair" && question.answer === "Write a reply draft"),
+    );
+    sara.send(JSON.stringify({ type: "answer", questionId: "q-repair", text: "Write a reply draft" }));
+    const after = await answered;
+    assert.equal(after.tasks.find((task) => task.id === "reply-drafts")?.status, "in_progress");
+  } finally {
+    sara.close();
+    if (previous === undefined) delete (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT];
+    else (globalThis as Record<symbol, unknown>)[REQUEST_CONTEXT] = previous;
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });

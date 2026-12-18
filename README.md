@@ -16,6 +16,8 @@ npm run dev
 
 Open http://localhost:3000. `npm run dev` starts Next.js and the room on port 3000. The room listens on `0.0.0.0`, so a second laptop on the same network can open `http://<this-computer>:3000/project` and pick a different seat. Both see the same board, the same questions, and who is online.
 
+The browser connects to `/api/realtime`. That is the same path on localhost and on Vercel. Vercel does not run `server/index.ts`; the Fluid function in `app/api/realtime/route.ts` upgrades the socket and keeps the room in that instance. A second visitor usually joins the instance that already has the room open. To keep one board when Vercel spreads sockets across instances, add the Upstash Redis or Vercel KV REST variables from `.env.example`. The page still connects when those variables are absent.
+
 ```bash
 npm test   # domain, room, and two-socket checks
 npm run lint
@@ -65,11 +67,12 @@ Chat turns are not part of the snapshot. `GET /api/tasks/:id/transcript` returns
 ```
 lib/domain/        types, seed, reduce, the wire protocol
 server/room.ts     in-memory project, presence, commands
-server/realtime.ts WebSocket on /realtime
+server/realtime.ts WebSocket on /api/realtime and /realtime
 server/index.ts    Next.js plus the room, one port
 server/bridges/    AgentBridge, the mock, Grok, and other providers
 server/mongo-store.ts  MongoDB store used when MONGODB_URI is set
 server/api.ts      transcripts, credentials, tokens, proxy, ingest, MCP
+app/api/realtime  Vercel Fluid WebSocket for the deployed site
 app/project/       the project view
 components/project the board, agents, questions, presence
 ```

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { canAnswerQuestion, canAssign, canCreateTasks } from "../lib/domain/lookup.ts";
+import { canAnswerQuestion, canAssign, canCreateTasks, canManage } from "../lib/domain/lookup.ts";
 import type { ClientMessage } from "../lib/domain/protocol.ts";
 import { providerById, providerLabel } from "../lib/domain/providers.ts";
 import { activityFrom, emptyRoom, reduce } from "../lib/domain/reduce.ts";
@@ -15,7 +15,9 @@ import type {
   Task,
   TaskStatus,
   TokenScope,
+  TokenSpend,
   TokenView,
+  Triage,
   TurnRole,
 } from "../lib/domain/types.ts";
 import { createBridges } from "./bridges/index.ts";
@@ -36,6 +38,7 @@ export type BoardRecord = {
   activity: Record<string, string>;
   seen: Record<string, number>;
   cursorOwners: Record<string, string>;
+  tokenSpend?: TokenSpend;
 };
 
 type Result = { ok: true } | { ok: false; message: string };
@@ -56,6 +59,7 @@ type RoomOptions = {
   sessions?: AgentSession[];
   credentials?: StoredCredential[];
   tokens?: StoredToken[];
+  tokenSpend?: TokenSpend;
   secret?: string;
   cursorClient?: CursorClient | null;
   cursorPollMs?: number;
@@ -129,6 +133,8 @@ export function createRoom(options: RoomOptions = {}) {
   const tokens: StoredToken[] = (options.tokens ?? []).map((token) => ({ ...token, scopes: [...token.scopes] }));
   const activeTask = new Map<string, string>();
   const waiters = new Map<string, (text: string) => void>();
+  /** Spend starts at zero; only logged model turns increase it. */
+  const tokenSpend: TokenSpend = { ...(options.tokenSpend ?? {}) };
 
   for (const stored of options.credentials ?? []) {
     try {
@@ -161,6 +167,7 @@ export function createRoom(options: RoomOptions = {}) {
       sessions: sessions.map((session) => ({ ...session })),
       credentials: [...credentials.values()].map(credentialView),
       tokens: tokens.map(tokenView),
+      tokenSpend: { ...tokenSpend },
       liveAgents: liveAgents.map((agent) => ({
         ...agent,
         ownerId: cursorOwners[agent.id] ?? agent.ownerId,
@@ -201,7 +208,8 @@ export function createRoom(options: RoomOptions = {}) {
       event.type === "task_created" ||
       event.type === "task_assigned" ||
       event.type === "status_changed" ||
-      event.type === "question"
+      event.type === "question" ||
+      event.type === "email_linked"
     ) {
       persist(() => store.saveTasks(state.tasks));
     }
@@ -265,6 +273,13 @@ export function createRoom(options: RoomOptions = {}) {
     return session;
   }
 
+  function addTokenSpend(personId: string, inputTokens: number | null | undefined, outputTokens: number | null | undefined): void {
+    const delta = Math.max(0, (inputTokens ?? 0) + (outputTokens ?? 0));
+    if (!delta) return;
+    tokenSpend[personId] = (tokenSpend[personId] ?? 0) + delta;
+    emit();
+  }
+
   function logTurn(
     session: AgentSession,
     input: {
@@ -280,6 +295,7 @@ export function createRoom(options: RoomOptions = {}) {
     },
   ): void {
     touchSession(session, {});
+    addTokenSpend(session.personId, input.inputTokens, input.outputTokens);
     persist(() =>
       store
         .appendTurn({
@@ -881,6 +897,85 @@ export function createRoom(options: RoomOptions = {}) {
     return { ok: true };
   }
 
+  function requireManager(actorId: string): Result | null {
+    const actor = state.people.find((person) => person.id === actorId);
+    if (!canManage(actor)) return { ok: false, message: "Only the project manager can do that." };
+    return null;
+  }
+
+  function createFromEmail(actorId: string, emailId: string): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    if (state.emails.some((item) => item.threadId === email.threadId && item.taskId)) {
+      return { ok: false, message: "That thread is already on a task." };
+    }
+    const title = email.subject.replace(/^re:\s*/i, "").trim().slice(0, 120);
+    const taskId = `task-${randomUUID()}`;
+    batch(() => {
+      push({
+        id: randomUUID(),
+        type: "task_created",
+        at: now(),
+        projectId: state.project.id,
+        actorId,
+        taskId,
+        personId: email.hintAssigneeId ?? undefined,
+        body: title,
+        status: "up_next",
+      });
+      push({
+        id: randomUUID(),
+        type: "email_linked",
+        at: now(),
+        projectId: state.project.id,
+        actorId,
+        emailId,
+        taskId,
+        body: email.subject,
+      });
+    });
+    return { ok: true };
+  }
+
+  function linkEmail(actorId: string, emailId: string, taskId: string): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    if (!state.tasks.some((task) => task.id === taskId)) return { ok: false, message: "That task is not on the board." };
+    push({
+      id: randomUUID(),
+      type: "email_linked",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      emailId,
+      taskId,
+      body: email.subject,
+    });
+    return { ok: true };
+  }
+
+  function triageEmail(actorId: string, emailId: string, triage: Triage): Result {
+    const denied = requireManager(actorId);
+    if (denied) return denied;
+    const email = state.emails.find((item) => item.id === emailId);
+    if (!email) return { ok: false, message: "That email is not in the project inbox." };
+    push({
+      id: randomUUID(),
+      type: "email_triaged",
+      at: now(),
+      projectId: state.project.id,
+      actorId,
+      emailId,
+      triage,
+      body: email.subject,
+    });
+    return { ok: true };
+  }
+
   function handle(socketId: string, message: ClientMessage): Result {
     if (message.type === "join") return join(socketId, message.personId);
     const actor = seat(socketId);
@@ -906,6 +1001,12 @@ export function createRoom(options: RoomOptions = {}) {
         return connectCursor(actor, message.apiKey);
       case "disconnect_cursor":
         return disconnectCursor(actor);
+      case "create_from_email":
+        return createFromEmail(actor, message.emailId);
+      case "link_email":
+        return linkEmail(actor, message.emailId, message.taskId);
+      case "triage_email":
+        return triageEmail(actor, message.emailId, message.triage);
       default: {
         const unreachable: never = message;
         return unreachable;
@@ -997,6 +1098,7 @@ export function createRoom(options: RoomOptions = {}) {
       activity: { ...activity },
       seen: { ...remoteSeen },
       cursorOwners: { ...cursorOwners },
+      tokenSpend: { ...tokenSpend },
     };
   }
 
@@ -1005,6 +1107,7 @@ export function createRoom(options: RoomOptions = {}) {
     nextActivity: Record<string, string>,
     seen: Record<string, number>,
     nextOwners?: Record<string, string>,
+    nextSpend?: TokenSpend,
   ): void {
     state = structuredClone(nextState);
     for (const key of Object.keys(activity)) delete activity[key];
@@ -1014,6 +1117,10 @@ export function createRoom(options: RoomOptions = {}) {
     if (nextOwners) {
       for (const key of Object.keys(cursorOwners)) delete cursorOwners[key];
       Object.assign(cursorOwners, nextOwners);
+    }
+    if (nextSpend) {
+      for (const key of Object.keys(tokenSpend)) delete tokenSpend[key];
+      Object.assign(tokenSpend, nextSpend);
     }
     emit();
   }

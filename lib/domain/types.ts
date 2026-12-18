@@ -8,11 +8,15 @@ export type EventType =
   | "answer"
   | "session_started"
   | "session_ended"
-  | "credential_set";
+  | "credential_set"
+  | "email_linked"
+  | "email_triaged";
 
 export type TaskStatus = "up_next" | "in_progress" | "needs_input" | "done";
 
 export type PersonRole = "admin" | "pm" | "developer";
+
+export type Triage = "feedback" | "bug" | "change" | "question" | "fyi";
 
 /** Every coding agent in the room runs on Grok Build (cloud). */
 export type AgentRuntime = "grok_build";
@@ -34,6 +38,8 @@ export type RoomEvent = {
   /** Same id as sessionId. Stored under the spec name on roomEvents. */
   agentSessionId?: string;
   assigneeIds?: string[];
+  emailId?: string;
+  triage?: Triage;
   payload?: unknown;
 };
 
@@ -43,6 +49,8 @@ export type Project = {
   client: string;
   request: string;
   createdAt: string;
+  /** Soft token budget for the whole Lindenhof project. */
+  tokenLimit: number;
 };
 
 export type Membership = {
@@ -56,6 +64,28 @@ export type Person = {
   role: PersonRole;
   email: string | null;
   memberships: Membership[];
+  /** Soft per-developer token budget. */
+  tokenLimit: number;
+};
+
+export type Mailbox = {
+  id: string;
+  address: string;
+  label: string;
+};
+
+export type Email = {
+  id: string;
+  threadId: string;
+  subject: string;
+  body: string;
+  from: string;
+  mailboxId: string;
+  at: string;
+  triage: Triage | null;
+  taskId: string | null;
+  hintAssigneeId: string | null;
+  hint: string;
 };
 
 export type Agent = {
@@ -158,8 +188,13 @@ export type RoomState = {
   agents: Agent[];
   tasks: Task[];
   questions: Question[];
+  mailboxes: Mailbox[];
+  emails: Email[];
   events: RoomEvent[];
 };
+
+/** Per-person token spend shown in Budget (seed + live turns). */
+export type TokenSpend = Record<string, number>;
 
 export type Presence = {
   personId: string;
@@ -187,6 +222,8 @@ export type Snapshot = RoomState & {
   sessions: AgentSession[];
   credentials: CredentialView[];
   tokens: TokenView[];
+  /** Tokens used so far per person (seed baseline + logged model turns). */
+  tokenSpend: TokenSpend;
   /** Aggregated live pull from each developer's connected Cursor API key (and optional shared key). */
   liveAgents: LiveCursorAgent[];
   cursorSync: {

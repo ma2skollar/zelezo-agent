@@ -200,6 +200,9 @@ function TaskCard({
         {peopleNames(room.people, task.assigneeIds.length > 0 ? task.assigneeIds : task.assigneeId ? [task.assigneeId] : [])} ·{" "}
         {liveAgentName(liveAgents, task.agentId)}
       </p>
+      {room.emails.some((email) => email.taskId === task.id) ? (
+        <p className="mt-1 text-xs font-medium text-copper-deep">From email</p>
+      ) : null}
       {task.status === "done" ? null : (
         <form
           className="mt-3 flex min-w-0 flex-col gap-2"

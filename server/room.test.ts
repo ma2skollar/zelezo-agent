@@ -199,3 +199,30 @@ test("Sara and Tom connect their own Cursor keys and the room merges agents", as
     globalThis.fetch = originalFetch;
   }
 });
+
+test("the room starts with no activity and zero token spend", () => {
+  const room = createRoom({ autostart: false, env: {}, cursorClient: null });
+  const snap = room.snapshot();
+  assert.equal(snap.events.length, 0);
+  assert.deepEqual(snap.tokenSpend, {});
+  assert.ok(snap.emails.some((email) => email.threadId === "heat"));
+});
+
+test("Lena can turn the two-address heating thread into one task", () => {
+  const room = createRoom({ autostart: false, env: {}, cursorClient: null });
+  room.handle("lena-laptop", { type: "join", personId: "lena" });
+  const denied = room.handle("tom-laptop", { type: "join", personId: "tom" });
+  assert.equal(denied.ok, true);
+  assert.equal(room.handle("tom-laptop", { type: "create_from_email", emailId: "heat-1" }).ok, false);
+
+  const created = room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-1" });
+  assert.equal(created.ok, true);
+  const snap = room.snapshot();
+  const heat = snap.emails.filter((email) => email.threadId === "heat");
+  assert.equal(heat.length, 2);
+  assert.ok(heat.every((email) => email.taskId));
+  assert.equal(heat[0]?.taskId, heat[1]?.taskId);
+  assert.ok(snap.tasks.some((task) => task.id === heat[0]?.taskId));
+  assert.ok(snap.events.some((event) => event.type === "email_linked"));
+  assert.equal(room.handle("lena-laptop", { type: "create_from_email", emailId: "heat-2" }).ok, false);
+});

@@ -5,25 +5,22 @@ import { reduce } from "./reduce.ts";
 import { initialRoom } from "./seed.ts";
 import type { RoomEvent } from "./types.ts";
 
-test("the Lindenhof seed has the board, the inbox, and Sara's Grok Build question", () => {
+test("the Lindenhof seed has the four tasks and OpenCode's question", () => {
   const state = initialRoom();
   assert.equal(state.project.client, "Hausverwaltung Lindenhof");
   assert.match(state.project.request, /shared mailbox/);
-  assert.equal(state.people.find((person) => person.id === "lena")?.role, "pm");
-  assert.equal(state.people.find((person) => person.id === "ira")?.role, "admin");
-  assert.equal(state.agents.every((agent) => agent.name === "Grok Build"), true);
   const tasks = Object.fromEntries(state.tasks.map((task) => [task.id, task]));
   assert.equal(tasks["connect-mailbox"]?.status, "done");
   assert.equal(tasks["connect-mailbox"]?.assigneeId, "lena");
-  assert.equal(tasks["connect-mailbox"]?.agentId, "lena-grok");
+  assert.equal(tasks["connect-mailbox"]?.agentId, "grok");
   assert.equal(tasks["sort-mail"]?.title, "Sort incoming tenant emails");
   assert.equal(tasks["sort-mail"]?.status, "in_progress");
   assert.equal(tasks["sort-mail"]?.assigneeId, "tom");
-  assert.equal(tasks["sort-mail"]?.agentId, "tom-grok");
+  assert.equal(tasks["sort-mail"]?.agentId, "claude");
   assert.equal(tasks["reply-drafts"]?.title, "Reply drafts from the knowledge base");
   assert.equal(tasks["reply-drafts"]?.status, "needs_input");
   assert.equal(tasks["reply-drafts"]?.assigneeId, "sara");
-  assert.equal(tasks["reply-drafts"]?.agentId, "sara-grok");
+  assert.equal(tasks["reply-drafts"]?.agentId, "opencode");
   assert.equal(tasks["test-mail"]?.title, "Test with 50 real tenant emails");
   assert.equal(tasks["test-mail"]?.status, "up_next");
   assert.equal(tasks["test-mail"]?.assigneeId, "lena");
@@ -33,12 +30,7 @@ test("the Lindenhof seed has the board, the inbox, and Sara's Grok Build questio
   assert.equal(open?.body, "Repair requests: write a reply draft, or only forward them to the caretaker?");
   assert.deepEqual(open?.choices, ["Write a reply draft", "Only forward to the caretaker"]);
   assert.equal(open?.personId, "sara");
-  assert.equal(open?.agentId, "sara-grok");
-  const heat = state.emails.filter((email) => email.threadId === "heat");
-  assert.equal(heat.length, 2);
-  assert.equal(heat.every((email) => email.taskId === null), true);
-  assert.equal(new Set(heat.map((email) => email.mailboxId)).size, 2);
-  assert.equal(state.emails.find((email) => email.id === "repair-mail")?.taskId, "reply-drafts");
+  assert.equal(open?.agentId, "opencode");
   assert.match(describeEvent(state.events[0]!, state), /client sent the request/i);
 });
 
@@ -50,8 +42,8 @@ test("the activity log can drop old lines without dropping tasks", () => {
       type: "agent_update",
       at: "2026-12-18T10:00:00.000Z",
       projectId: state.project.id,
-      actorId: "tom-grok",
-      agentId: "tom-grok",
+      actorId: "claude",
+      agentId: "claude",
       taskId: "sort-mail",
       body: `tick ${index}`,
     };

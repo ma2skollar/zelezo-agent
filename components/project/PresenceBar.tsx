@@ -1,6 +1,5 @@
 "use client";
 
-import { roleLabel } from "@/lib/domain/access";
 import type { Person, Presence } from "@/lib/domain/types";
 import { cn } from "@/lib/utils";
 
@@ -28,7 +27,7 @@ export function PresenceBar({
             key={person.id}
             type="button"
             aria-pressed={mine}
-            aria-label={mine ? `${person.name}, ${roleLabel(person.role)}, this laptop` : `${person.name}, ${roleLabel(person.role)}`}
+            aria-label={mine ? `${person.name}, this laptop` : person.name}
             onClick={() => onSit(person.id)}
             className={cn(
               "inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-sm",
@@ -37,7 +36,6 @@ export function PresenceBar({
           >
             <span className={cn("size-2 rounded-full", here ? "bg-sage" : "bg-line")} aria-hidden />
             {person.name}
-            <span className="text-xs opacity-80">{roleLabel(person.role)}</span>
             {mine ? <span className="text-xs opacity-80">You</span> : null}
           </button>
         );

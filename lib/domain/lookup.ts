@@ -20,11 +20,9 @@ export function actorName(state: Pick<RoomState, "people" | "agents">, id: strin
 }
 
 export function currentTask(tasks: Task[], agentId: string): Task | null {
-  const owned = tasks.filter((task) => task.agentId === agentId);
   return (
-    owned.find((task) => task.status === "in_progress" || task.status === "needs_input") ??
-    owned.find((task) => task.status === "done") ??
-    owned.at(-1) ??
+    tasks.find((task) => task.agentId === agentId && (task.status === "in_progress" || task.status === "needs_input")) ??
+    [...tasks].reverse().find((task) => task.agentId === agentId) ??
     null
   );
 }

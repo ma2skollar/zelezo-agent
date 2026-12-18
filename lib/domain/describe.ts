@@ -25,10 +25,6 @@ export function describeEvent(event: RoomEvent, state: RoomState): string {
       return `${actor} asked ${personName(state.people, event.personId)}.`;
     case "answer":
       return `${actor} answered: ${event.body}`;
-    case "email_linked":
-      return `${actor} linked “${event.body}” to ${title || "a task"}.`;
-    case "email_triaged":
-      return `${actor} marked “${event.body}” as ${event.triage ?? "triage"}.`;
     default: {
       const unreachable: never = event.type;
       return unreachable;

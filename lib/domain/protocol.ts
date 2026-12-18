@@ -21,20 +21,6 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
     questionId: z.string().trim().min(1).max(80),
     text: z.string().trim().min(1).max(500),
   }),
-  z.object({
-    type: z.literal("create_from_email"),
-    emailId: z.string().trim().min(1).max(80),
-  }),
-  z.object({
-    type: z.literal("link_email"),
-    emailId: z.string().trim().min(1).max(80),
-    taskId: z.string().trim().min(1).max(80),
-  }),
-  z.object({
-    type: z.literal("triage_email"),
-    emailId: z.string().trim().min(1).max(80),
-    triage: z.enum(["feedback", "bug", "change", "question", "fyi"]),
-  }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessageSchema>;

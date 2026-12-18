@@ -2,7 +2,7 @@
 
 zelezo is a project room for a team and its coding agents. The client request, the tasks, and what each agent is doing sit in one place. People steer from the browser: add a task, assign a person and an agent, or answer a question. Nobody has to read a terminal.
 
-The demo is Hausverwaltung Lindenhof, a property manager that wants an email module. Ira is the admin, Lena is the project manager, and Tom and Sara are the developers. Each developer’s coding agent is a Grok Build run. Mail to the project alias, the client mailbox, and the team shares one Emails tab.
+The demo is Hausverwaltung Lindenhof, a property manager that wants an email module. Lena, Tom, and Sara are the seats. Grok Build, Claude Code, and OpenCode are the agents.
 
 ## Run
 
@@ -29,14 +29,13 @@ The room keeps its state in memory. Restarting the process restores the Lindenho
 
 ## What you can do
 
-1. Sit as Ira, Lena, Tom, or Sara. That seat is this laptop, and the role decides what you can change.
-2. Read the client request, the four tasks, and the Grok Build panel (run id, duration, tokens).
-3. Open Emails. The heating note arrived on both the project alias and Tom’s address as one thread. Lena can turn it into a task. Sara’s repair mail is already linked to her card.
-4. Answer Grok Build. It asks Sara whether repair mail gets a reply draft or only goes to the caretaker. A quick reply moves the task to in progress.
-5. Open Budget for the project rollup (Lena or Ira) or your own limit (Tom or Sara). Open Pull requests for the runs tied to the board.
-6. Open the same URL on another laptop, pick another seat, and watch the board and inbox move.
+1. Sit as Lena, Tom, or Sara. That seat is this laptop.
+2. Read the client request, the four tasks, and the agent panel.
+3. Answer OpenCode. It asks Sara whether repair mail gets a reply draft or only goes to the caretaker. A quick reply or a sentence moves the task to in progress and the agent continues.
+4. Add a task and assign it to a person and an agent.
+5. Open the same URL on another laptop, pick another seat, and watch the board move.
 
-Tom’s Grok Build run keeps posting what it is doing on “Sort incoming tenant emails”. The runs in this demo are simulated so the room works without a cloud-agent credential. The cards still carry a Grok Build run id and a link to Grok Build.
+Claude Code keeps posting what it is doing on “Sort incoming tenant emails”. Grok Build’s mailbox task is already done. A new task assigned to Grok Build uses the real model when `XAI_API_KEY` is set, and the mock bridge when it is not.
 
 ## Event schema
 

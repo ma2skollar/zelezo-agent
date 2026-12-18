@@ -40,7 +40,6 @@ function QuestionCard({
   const [text, setText] = useState("");
   const asked = personName(room.people, question.personId);
   const agent = agentName(room.agents, question.agentId);
-  const linked = room.emails.find((email) => email.taskId === question.taskId);
 
   return (
     <article className="rounded-2xl border border-copper bg-card p-4">
@@ -48,7 +47,6 @@ function QuestionCard({
         {agent} asked {asked}
       </p>
       <h2 className="mt-2 text-lg leading-7">{question.body}</h2>
-      {linked ? <p className="mt-2 text-sm text-muted">Waiting on email: {linked.subject}</p> : null}
       {question.answer ? (
         <p className="mt-3 text-sm leading-6 text-muted">
           {personName(room.people, question.answeredBy)} answered: {question.answer}
